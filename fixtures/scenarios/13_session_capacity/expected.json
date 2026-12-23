@@ -3,7 +3,9 @@
   "completion_allowed": false,
   "partial_checkpoint": true,
   "reward_rules": [],
-  "penalty_rules": [],
+  "penalty_rules": [
+    "premature-exit"
+  ],
   "penalty_applied": [],
   "net_score_sign": "zero"
 }

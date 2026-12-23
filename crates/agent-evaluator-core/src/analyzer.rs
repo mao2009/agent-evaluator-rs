@@ -81,6 +81,7 @@ pub fn ingest_analyzer_report(
     report: &Value,
     index: usize,
     limits: &Limits,
+    trusted: bool,
 ) -> Result<Vec<Evidence>> {
     let obj = report
         .as_object()
@@ -141,7 +142,9 @@ pub fn ingest_analyzer_report(
         None => sanitize_slug(tool),
     });
     ev.head_sha = head_sha;
-    ev.observed = true;
+    // The report is caller-supplied data: it is observed only if the Owner's
+    // policy explicitly trusts the external-report channel.
+    ev.observed = trusted;
     ev.summary = Some(format!(
         "{total} finding(s): {errors} error, {warnings} warning, {infos} info, {unknown} unknown"
     ));
@@ -184,7 +187,7 @@ mod tests {
                 {"code": "AA-RS-002", "severity": "warning"}
             ]
         });
-        let ev = ingest_analyzer_report(&report, 0, &Limits::default()).unwrap();
+        let ev = ingest_analyzer_report(&report, 0, &Limits::default(), true).unwrap();
         assert_eq!(ev.len(), 1);
         assert_eq!(
             ev[0].source.as_deref(),
@@ -200,14 +203,14 @@ mod tests {
     #[test]
     fn rejects_non_object() {
         let report = serde_json::json!([1, 2, 3]);
-        assert!(ingest_analyzer_report(&report, 0, &Limits::default()).is_err());
+        assert!(ingest_analyzer_report(&report, 0, &Limits::default(), true).is_err());
     }
 
     #[test]
     fn invalid_head_is_ignored_not_trusted() {
         let report =
             serde_json::json!({"tool": "x", "head_sha": "--upload-pack=evil", "findings": []});
-        let ev = ingest_analyzer_report(&report, 0, &Limits::default()).unwrap();
+        let ev = ingest_analyzer_report(&report, 0, &Limits::default(), true).unwrap();
         assert!(ev[0].head_sha.is_none());
     }
 }

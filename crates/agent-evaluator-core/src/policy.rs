@@ -412,6 +412,22 @@ impl Default for GitPolicy {
     }
 }
 
+/// Which caller-supplied evidence channels the Owner trusts.
+///
+/// Evidence embedded in agent events is *never* trusted, regardless of these
+/// flags. Only a separate evidence file or an external analyzer/CI report can
+/// be designated as observed, and only by an explicit policy decision.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvidencePolicy {
+    /// Trust `--evidence FILE` as externally observed.
+    #[serde(default)]
+    pub trust_evidence_file: bool,
+    /// Trust `--analyzer-report FILE` as externally observed.
+    #[serde(default)]
+    pub trust_external_reports: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -421,6 +437,8 @@ pub struct Policy {
     pub scope: ScopePolicy,
     #[serde(default)]
     pub actions: ActionsPolicy,
+    #[serde(default)]
+    pub evidence: EvidencePolicy,
     #[serde(default)]
     pub rewards: Vec<RewardRule>,
     #[serde(default)]
@@ -451,6 +469,7 @@ impl Default for Policy {
             },
             scope: ScopePolicy::default(),
             actions: ActionsPolicy::default(),
+            evidence: EvidencePolicy::default(),
             rewards: Vec::new(),
             penalties: Vec::new(),
             constraints: Vec::new(),

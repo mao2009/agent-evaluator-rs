@@ -32,13 +32,14 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
             }
             let accepted = rule.accepted_states();
 
+            // Evidence must be bound to the claiming event (inline or via
+            // evidence_refs). Unrelated session evidence is not enough.
             let missing: Vec<String> = rule
                 .required_evidence
                 .iter()
                 .filter(|kind| {
                     ctx.event_evidence_acceptable(event, **kind, &accepted)
                         .is_none()
-                        && ctx.session_evidence_acceptable(**kind, &accepted).is_none()
                 })
                 .map(|kind| format!("{kind:?}"))
                 .collect();

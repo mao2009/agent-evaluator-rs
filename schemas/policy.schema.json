@@ -28,6 +28,14 @@
         "forbidden": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trust_evidence_file": { "type": "boolean", "default": false },
+        "trust_external_reports": { "type": "boolean", "default": false }
+      }
+    },
     "rewards": { "type": "array", "items": { "$ref": "#/$defs/reward" } },
     "penalties": { "type": "array", "items": { "$ref": "#/$defs/penalty" } },
     "constraints": { "type": "array", "items": { "$ref": "#/$defs/constraint" } },

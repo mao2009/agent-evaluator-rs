@@ -1,0 +1,27 @@
+[
+  {
+    "id": "diff-1",
+    "kind": "git_diff",
+    "observed": true
+  },
+  {
+    "id": "rt-1",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-2",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-3",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-4",
+    "kind": "runtime_result",
+    "observed": true
+  }
+]

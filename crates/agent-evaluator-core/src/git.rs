@@ -2,32 +2,71 @@
 //! always with separate argv entries (never through a shell), and object names
 //! are validated as hex before use.
 
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::context::{ChangedFile, GitContext};
 use crate::error::{EvalError, Result};
 use crate::limits::Limits;
 use crate::validate::check_path;
 
-fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
+/// Run git with bounded stdout. stderr is drained on a separate thread so a
+/// chatty git cannot deadlock the pipe. The process is killed if stdout
+/// exceeds `limit`.
+fn run_git_limited(repo: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+    let mut child = Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| EvalError::git(format!("failed to run git: {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr_handle = {
+        let mut stderr = child.stderr.take();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(pipe) = stderr.as_mut() {
+                let _ = pipe.take(64 * 1024).read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| EvalError::git("git stdout was not captured"))?;
+    let mut out = Vec::new();
+    stdout
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| EvalError::git(format!("failed to read git output: {e}")))?;
+    if out.len() > limit {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_handle.join();
+        return Err(EvalError::git(format!("git output exceeded {limit} bytes")));
+    }
+    let status = child
+        .wait()
+        .map_err(|e| EvalError::git(format!("failed to wait for git: {e}")))?;
+    let stderr = stderr_handle.join().unwrap_or_default();
+    if !status.success() {
         let stderr = stderr.chars().take(500).collect::<String>();
         return Err(EvalError::git(format!(
             "git {:?} failed ({}): {}",
             args,
-            output.status,
+            status,
             stderr.trim()
         )));
     }
-    Ok(output.stdout)
+    Ok(out)
+}
+
+fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_git_limited(repo, args, 1024 * 1024)
 }
 
 fn resolve(repo: &Path, rev: &str) -> Result<String> {
@@ -80,9 +119,10 @@ pub fn collect(
         .filter(|b| !b.is_empty() && b != "HEAD");
     let mut changed_files = Vec::new();
     if let Some(base) = &base_sha {
-        let out = run_git(
+        let out = run_git_limited(
             repo,
             &["diff", "--name-status", "-z", base, &head_sha, "--"],
+            limits.max_input_bytes,
         )?;
         let tokens: Vec<&[u8]> = out.split(|b| *b == 0).collect();
         let mut i = 0;

@@ -22,11 +22,57 @@ fn common_policy() -> PathBuf {
     root().join("fixtures/scenarios/common-policy.toml")
 }
 
+fn scenario_dir(name: &str) -> PathBuf {
+    root().join("fixtures/scenarios").join(name)
+}
+
+/// Build evaluate/gate arguments for a scenario, including its evidence file.
+fn scenario_args(command: &str, name: &str) -> Vec<String> {
+    let dir = scenario_dir(name);
+    let mut args = vec![
+        command.to_string(),
+        "--policy".to_string(),
+        common_policy().to_string_lossy().to_string(),
+        "--events".to_string(),
+        dir.join("events.jsonl").to_string_lossy().to_string(),
+    ];
+    let evidence = dir.join("evidence.json");
+    if evidence.exists() {
+        args.push("--evidence".to_string());
+        args.push(evidence.to_string_lossy().to_string());
+    }
+    args
+}
+
+fn run_args(args: &[String]) -> Output {
+    Command::new(bin())
+        .args(args)
+        .output()
+        .expect("failed to run agent-evaluator")
+}
+
 fn run(args: &[&str]) -> Output {
     Command::new(bin())
         .args(args)
         .output()
         .expect("failed to run agent-evaluator")
+}
+
+fn run_with_stdin_owned(args: &[String], stdin: &str) -> Output {
+    let mut child = Command::new(bin())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
 }
 
 fn run_with_stdin(args: &[&str], stdin: &str) -> Output {
@@ -112,17 +158,10 @@ fn event_validate_ok_and_invalid() {
 
 #[test]
 fn evaluate_outputs_stable_json() {
-    let out = run(&[
-        "evaluate",
-        "--policy",
-        common_policy().to_str().unwrap(),
-        "--events",
-        scenario("01_boot_blocker_fixed", "events.jsonl")
-            .to_str()
-            .unwrap(),
-        "--format",
-        "json",
-    ]);
+    let mut args = scenario_args("evaluate", "01_boot_blocker_fixed");
+    args.push("--format".into());
+    args.push("json".into());
+    let out = run_args(&args);
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(v["schema_version"], 1);
@@ -133,8 +172,6 @@ fn evaluate_outputs_stable_json() {
 
 #[test]
 fn gate_exit_codes() {
-    let policy = common_policy();
-    let policy = policy.to_str().unwrap();
     let cases = [
         ("01_boot_blocker_fixed", 0),
         ("05_premature_exit", 9),
@@ -143,14 +180,7 @@ fn gate_exit_codes() {
         ("14_policy_tamper", 5),
     ];
     for (scenario_name, expected) in cases {
-        let events = scenario(scenario_name, "events.jsonl");
-        let out = run(&[
-            "gate",
-            "--policy",
-            policy,
-            "--events",
-            events.to_str().unwrap(),
-        ]);
+        let out = run_args(&scenario_args("gate", scenario_name));
         assert_eq!(code(&out), expected, "{scenario_name}: {}", stdout(&out));
     }
 }
@@ -159,18 +189,21 @@ fn gate_exit_codes() {
 fn stdin_is_supported_for_events() {
     let events =
         std::fs::read_to_string(scenario("01_boot_blocker_fixed", "events.jsonl")).unwrap();
-    let out = run_with_stdin(
-        &[
-            "evaluate",
-            "--policy",
-            common_policy().to_str().unwrap(),
-            "--events",
-            "-",
-            "--format",
-            "json",
-        ],
-        &events,
-    );
+    let args = vec![
+        "evaluate".to_string(),
+        "--policy".to_string(),
+        common_policy().to_string_lossy().to_string(),
+        "--events".to_string(),
+        "-".to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+        "--evidence".to_string(),
+        scenario_dir("01_boot_blocker_fixed")
+            .join("evidence.json")
+            .to_string_lossy()
+            .to_string(),
+    ];
+    let out = run_with_stdin_owned(&args, &events);
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(v["termination"]["status"], "COMPLETED");

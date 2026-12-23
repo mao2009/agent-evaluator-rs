@@ -413,7 +413,8 @@ fn build_evaluation(args: &EvalArgs) -> Result<Evaluation, AppError> {
         let bytes = read_input(path, limits.max_input_bytes).map_err(AppError::input)?;
         let value: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|e| AppError::input(format!("{}: invalid JSON: {e}", path.display())))?;
-        let ev = ingest_analyzer_report(&value, i, &limits).map_err(AppError::input)?;
+        let ev = ingest_analyzer_report(&value, i, &limits, policy.evidence.trust_external_reports)
+            .map_err(AppError::input)?;
         evidence.extend(ev);
     }
 
@@ -466,7 +467,8 @@ fn to_json(eval: &Evaluation) -> Result<String, AppError> {
 fn emit(text: &str, output: &Option<PathBuf>) -> Result<(), AppError> {
     match output {
         Some(path) => {
-            if let Ok(meta) = std::fs::symlink_metadata(path) {
+            let pre = std::fs::symlink_metadata(path).ok();
+            if let Some(meta) = &pre {
                 if meta.file_type().is_symlink() {
                     return Err(AppError::general(format!(
                         "refusing to write through symlink {}",
@@ -480,7 +482,27 @@ fn emit(text: &str, output: &Option<PathBuf>) -> Result<(), AppError> {
                     )));
                 }
             }
-            std::fs::write(path, text)
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(path)
+                .map_err(|e| AppError::general(format!("cannot open {}: {e}", path.display())))?;
+            // Detect a symlink swapped in between the check and the open.
+            #[cfg(unix)]
+            if let Some(pre) = &pre {
+                use std::os::unix::fs::MetadataExt;
+                let opened = file.metadata().map_err(|e| {
+                    AppError::general(format!("cannot stat {}: {e}", path.display()))
+                })?;
+                if opened.dev() != pre.dev() || opened.ino() != pre.ino() {
+                    return Err(AppError::general(format!(
+                        "{} changed while opening (possible symlink swap); refusing to write",
+                        path.display()
+                    )));
+                }
+            }
+            file.write_all(text.as_bytes())
                 .map_err(|e| AppError::general(format!("cannot write {}: {e}", path.display())))
         }
         None => {

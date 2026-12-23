@@ -140,10 +140,24 @@ a `blocker` object:
 | `stale` | recorded for a different HEAD than the evaluated one |
 | `conflicting` | two definitions of the same id disagree |
 
-Rules:
+### Provenance by channel
 
-- A declared `verified` with `observed = false` is downgraded to
-  `self_reported`. The evaluator never promotes self-report to verification.
+Trust comes from how evidence entered the evaluator, never from a field in the
+payload:
+
+| Channel | Effective trust |
+| --- | --- |
+| evidence embedded in an agent event | always `self_reported` |
+| `--evidence FILE` | `self_reported` unless `[evidence] trust_evidence_file = true` |
+| `--analyzer-report FILE` | `self_reported` unless `[evidence] trust_external_reports = true` |
+| git adapter / file-hash verification | `observed`, or `verified` when the evaluator checked content |
+
+Even in a trusted channel, a declared `verified` is downgraded to `observed`:
+the evaluator did not verify it. A declared `verified` with `observed = false`
+is downgraded to `self_reported`. The evaluator never promotes self-report to
+verification.
+
+Other rules:
 - `head_sha` is compared with the evaluated HEAD; a mismatch is `stale`.
 - Conflicting definitions of one id keep the first definition, mark it
   `conflicting`, and are reported.
@@ -155,7 +169,9 @@ Rules:
 
 `--analyzer-report FILE` (CLI) or `analyzer_reports` (MCP, as JSON values)
 ingests an analyzer-rs or CI report as one `external_observation` evidence entry
-per report. Recognised keys: `tool`/`analyzer`/`name`, `version`, `exit_code`,
+per report. The entry is `observed` only when `[evidence]
+trust_external_reports = true` in the policy; otherwise it is
+`self_reported`. Recognised keys: `tool`/`analyzer`/`name`, `version`, `exit_code`,
 `head_sha`/`commit_sha`/`commit`, and a findings array under
 `findings`/`violations`/`diagnostics`/`issues`/`results`. Only counts, bounded
 codes and an optional HEAD are retained; free-form messages are not copied.

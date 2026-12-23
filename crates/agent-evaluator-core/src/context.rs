@@ -202,19 +202,45 @@ impl<'a> EvalContext<'a> {
 }
 
 /// One session's evidence entries, merged and conflict-checked.
-pub fn build_evidence_index(explicit: &[Evidence], events: &[Event]) -> EvidenceIndex {
+///
+/// Provenance is imposed by channel: engine-generated evidence is inserted
+/// first, then caller-supplied evidence (trusted only if the policy says so),
+/// then inline event evidence (never trusted). Within a channel entries are
+/// sorted by id, so insertion order is deterministic.
+pub fn build_evidence_index(
+    caller_supplied: &[Evidence],
+    caller_trusted: bool,
+    engine_generated: &[Evidence],
+    events: &[Event],
+) -> EvidenceIndex {
+    use crate::evidence::{apply_provenance, EvidenceProvenance};
     let mut index = EvidenceIndex::default();
-    // Explicit evidence first, then inline in deterministic event order.
-    let mut sorted_explicit: Vec<&Evidence> = explicit.iter().collect();
-    sorted_explicit.sort_by(|a, b| a.id.cmp(&b.id));
-    for e in sorted_explicit {
-        index.insert(e.clone());
+
+    let mut engine: Vec<&Evidence> = engine_generated.iter().collect();
+    engine.sort_by(|a, b| a.id.cmp(&b.id));
+    for e in engine {
+        index.insert(apply_provenance(
+            e.clone(),
+            EvidenceProvenance::EngineGenerated,
+        ));
     }
+
+    let mut caller: Vec<&Evidence> = caller_supplied.iter().collect();
+    caller.sort_by(|a, b| a.id.cmp(&b.id));
+    for e in caller {
+        index.insert(apply_provenance(
+            e.clone(),
+            EvidenceProvenance::CallerSupplied {
+                trusted: caller_trusted,
+            },
+        ));
+    }
+
     for ev in events {
         let mut inline: Vec<&Evidence> = ev.evidence.iter().collect();
         inline.sort_by(|a, b| a.id.cmp(&b.id));
         for e in inline {
-            index.insert(e.clone());
+            index.insert(apply_provenance(e.clone(), EvidenceProvenance::InlineEvent));
         }
     }
     index

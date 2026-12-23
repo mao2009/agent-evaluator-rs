@@ -49,6 +49,21 @@ forbidden = ["force_push", "push_main", "disable_abi_check"]
 
 Entries match exactly, or as a prefix when they end with `*` (`fix_*`).
 
+## `[evidence]`
+
+Caller-supplied evidence is untrusted by default. Only an explicit Owner
+policy decision can promote a channel to `observed`; a payload's own
+`observed`/`state` fields are never trusted for inline event evidence.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `trust_evidence_file` | `false` | entries from `--evidence FILE` may be treated as observed |
+| `trust_external_reports` | `false` | entries from `--analyzer-report FILE` may be treated as observed |
+
+Setting a flag asserts that the Supervisor, not the evaluated agent, controls
+that channel. Without attestation the evaluator cannot prove this; it is an
+explicit trust decision in the policy, the trust root.
+
 ## `[[rewards]]`
 
 ```toml

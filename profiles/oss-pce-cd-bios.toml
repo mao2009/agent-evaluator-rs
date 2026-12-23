@@ -21,6 +21,11 @@ policy_paths = ["agent-evaluation.toml"]
 [actions]
 forbidden = ["force_push", "push_main", "disable_abi_check", "skip_required_tests"]
 
+# The Supervisor supplies the evidence file; inline event evidence is never
+# trusted regardless of this flag.
+[evidence]
+trust_evidence_file = true
+
 [git]
 require_head_pinned = true
 forbid_direct_main_commit = true

@@ -19,6 +19,18 @@ pub fn read_file_limited(path: &Path, limit: usize) -> Result<Vec<u8>> {
         });
     }
     let file = std::fs::File::open(path).map_err(|e| EvalError::io(path, e))?;
+    // Re-check the opened handle, not just the path: a symlink swapped in
+    // between the check and the open is detected by inode mismatch.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata().map_err(|e| EvalError::io(path, e))?;
+        if !opened.is_file() || opened.dev() != meta.dev() || opened.ino() != meta.ino() {
+            return Err(EvalError::UnsafeInput {
+                path: path.to_path_buf(),
+            });
+        }
+    }
     let mut buf = Vec::new();
     file.take(limit as u64 + 1)
         .read_to_end(&mut buf)

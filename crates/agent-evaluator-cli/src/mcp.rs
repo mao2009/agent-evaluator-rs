@@ -242,6 +242,29 @@ fn dispatch_tool(
     args: &Value,
     default_policy: Option<&Policy>,
 ) -> Result<Value, String> {
+    let common: Vec<&str> = vec!["policy_toml", "events", "evidence_json", "analyzer_reports"];
+    let allowed: Vec<&str> = match name {
+        "validate_policy" => vec!["policy_toml"],
+        "validate_event" => vec!["events"],
+        "evaluate_task" => [common.as_slice(), &["task_id"]].concat(),
+        "explain_evaluation" => [common.as_slice(), &["task_id", "rule_id"]].concat(),
+        "evaluate_session"
+        | "check_constraints"
+        | "check_termination"
+        | "recommend_next_task"
+        | "get_evaluation_report" => common,
+        _ => Vec::new(),
+    };
+    if name != "unknown" && !allowed.is_empty() {
+        let obj = args
+            .as_object()
+            .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+        for key in obj.keys() {
+            if !allowed.contains(&key.as_str()) {
+                return Err(format!("unknown argument {key:?} for tool {name:?}"));
+            }
+        }
+    }
     match name {
         "validate_policy" => {
             let policy = parse_policy_arg(args, default_policy)?;
@@ -365,8 +388,13 @@ fn session_arg(args: &Value, policy: &Policy) -> Result<SessionInput, String> {
     let mut evidence = evidence;
     if let Some(Value::Array(reports)) = args.get("analyzer_reports") {
         for (i, report) in reports.iter().enumerate() {
-            let ingested =
-                ingest_analyzer_report(report, i, &policy.limits).map_err(|e| e.to_string())?;
+            let ingested = ingest_analyzer_report(
+                report,
+                i,
+                &policy.limits,
+                policy.evidence.trust_external_reports,
+            )
+            .map_err(|e| e.to_string())?;
             evidence.extend(ingested);
         }
     }

@@ -1,0 +1,8 @@
+[
+  {
+    "id": "ci-old",
+    "kind": "ci_result",
+    "observed": true,
+    "head_sha": "aaaaaaa"
+  }
+]

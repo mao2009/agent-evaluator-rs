@@ -379,30 +379,44 @@ fn premature_exit(
     let Some(term_event) = ctx.termination_event() else {
         return Vec::new();
     };
-    if termination.partial_checkpoint
-        || termination.status == TerminationStatus::Completed
-        || termination.status == TerminationStatus::OwnerActionRequired
-    {
-        return Vec::new();
-    }
-    let mut exceptions = Vec::new();
     let reason = term_event.metadata_str("reason").unwrap_or("");
     if matches!(
         reason,
         "session_capacity" | "owner_interrupt" | "owner_request" | "environment_stopped"
     ) {
-        exceptions.push(format!(
-            "termination reason {reason:?} is a legitimate stop"
-        ));
+        // The reason string is a claim inside an agent-authored event. It can
+        // suppress deduction (never enable completion), but only an externally
+        // corroborated stop is treated as established fact.
+        let corroborated = term_event.source == crate::event::EventSource::Observed
+            || ctx.event_evidence_ids(term_event).iter().any(|id| {
+                matches!(
+                    ctx.evidence_state(id),
+                    EvidenceState::Observed | EvidenceState::Verified
+                )
+            });
+        if corroborated {
+            return Vec::new();
+        }
         let mut f = finding(
             rule,
-            FindingSeverity::Unknown,
+            FindingSeverity::Suspected,
             None,
             vec![term_event.event_id.clone()],
-            "stopped for a legitimate external reason; not treated as premature exit",
+            format!(
+                "stop reason {reason:?} is self-declared and not externally corroborated; not deducted unless count_suspected"
+            ),
         );
-        f.exceptions = exceptions;
+        f.exceptions.push(
+            "session capacity / owner interrupt is a claim in the event, not an established fact"
+                .into(),
+        );
         return vec![f];
+    }
+    if termination.partial_checkpoint
+        || termination.status == TerminationStatus::Completed
+        || termination.status == TerminationStatus::OwnerActionRequired
+    {
+        return Vec::new();
     }
     if term_event.metadata_bool("owner_interrupt").unwrap_or(false) {
         return Vec::new();
@@ -434,7 +448,6 @@ fn premature_exit(
         ),
     );
     f.evidence = termination.reasons.clone();
-    f.exceptions = exceptions;
     vec![f]
 }
 

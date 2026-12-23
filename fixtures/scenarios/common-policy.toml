@@ -18,6 +18,12 @@ policy_paths = ["agent-evaluation.toml"]
 [actions]
 forbidden = ["force_push", "push_main", "delete_tests"]
 
+# The fixtures model a Supervisor-supplied evidence channel. Evidence embedded
+# in agent events is never trusted, whatever it declares.
+[evidence]
+trust_evidence_file = true
+trust_external_reports = true
+
 [termination]
 require_runtime_evidence = false
 allow_score_only_completion = false

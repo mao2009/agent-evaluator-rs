@@ -122,7 +122,7 @@ pub fn evaluate_termination(
         };
     }
 
-    if !unsatisfied.is_empty() {
+    if policy.termination.require_all_required_tasks && !unsatisfied.is_empty() {
         if !runnable.is_empty() {
             reasons.push(format!(
                 "{} required task(s) are still runnable and unsatisfied",
@@ -376,6 +376,12 @@ pub fn evaluate_termination(
         };
     }
 
+    if !unsatisfied.is_empty() {
+        reasons.push(format!(
+            "policy does not require all tasks; {} required task(s) remain unsatisfied",
+            unsatisfied.len()
+        ));
+    }
     reasons.push("all required tasks are satisfied and constraints pass".into());
     TerminationResult {
         status: TerminationStatus::Completed,

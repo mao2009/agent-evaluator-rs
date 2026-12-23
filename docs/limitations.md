@@ -24,6 +24,14 @@ this under the policy", not "the agent is honest".
 - Without a git context, HEAD-related constraints can only be `UNKNOWN`.
 - Analyzer/CI reports are evidence supplied by the caller; the evaluator does
   not re-run them.
+- Caller-supplied evidence files and analyzer reports are trusted only when
+  the policy says so; even then the evaluator cannot prove the Supervisor, not
+  the agent, produced them. That needs attestation, which is not implemented.
+- Git output is bounded, but a hung `git` process has no timeout in the initial
+  release.
+- Event ordering is lexicographic on timestamps. Use a single UTC offset
+  (preferably `Z`) for a session; mixed offsets can order differently from wall
+  clock time. Determinism (same input, same output) still holds.
 - No cryptographic signatures, attestation, transparency logs or distributed
   consensus are implemented. They are not required by the current threat model
   and would add complexity without a confirmed need.

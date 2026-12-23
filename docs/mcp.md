@@ -35,6 +35,11 @@ Optional `--policy` provides a default policy for tools that omit
 array (or an object with an `evidence` array). `analyzer_reports` is an array of
 analyzer/CI report objects.
 
+Evidence trust follows the supplied policy: inline event evidence is always
+self-reported; `evidence_json` and `analyzer_reports` are observed only with
+`[evidence] trust_evidence_file = true` / `trust_external_reports = true`.
+Unknown tool arguments are rejected.
+
 The input schema is `additionalProperties: false` for every tool.
 
 ## Example

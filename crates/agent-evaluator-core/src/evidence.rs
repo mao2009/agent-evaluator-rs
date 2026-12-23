@@ -28,24 +28,6 @@ pub enum EvidenceKind {
     OwnerApproval,
 }
 
-impl EvidenceKind {
-    /// Kinds that can only be produced by an external system, never by an
-    /// agent's own report, when they are used to back a reward.
-    pub fn is_externally_observable(self) -> bool {
-        matches!(
-            self,
-            EvidenceKind::GitCommit
-                | EvidenceKind::GitDiff
-                | EvidenceKind::FileHash
-                | EvidenceKind::BuildResult
-                | EvidenceKind::TestResult
-                | EvidenceKind::RuntimeResult
-                | EvidenceKind::CiResult
-                | EvidenceKind::ArtifactHash
-        )
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceState {
@@ -199,6 +181,58 @@ impl Evidence {
             self.observed
         )
     }
+}
+
+/// Where an evidence entry came from. Provenance is decided by the ingestion
+/// channel, never by a field inside the payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceProvenance {
+    /// Embedded in an agent-authored event. Never trusted.
+    InlineEvent,
+    /// Supplied by the caller (evidence file, analyzer/CI report). Trusted
+    /// only when the policy explicitly designates the channel.
+    CallerSupplied { trusted: bool },
+    /// Produced by an adapter inside the evaluator (git, hash verification).
+    EngineGenerated,
+}
+
+/// Normalise an evidence entry for its channel.
+///
+/// - inline event evidence is always self-reported;
+/// - caller-supplied evidence is observed only when the Owner's policy trusts
+///   that channel, and even then a claimed `verified` is downgraded to
+///   `observed` (the evaluator did not verify it);
+/// - engine-generated evidence keeps what the adapter established.
+///
+/// Declared problem states (`invalid`, `conflicting`, `stale`, `missing`) are
+/// preserved: downgrading a problem would be unsafe.
+pub fn apply_provenance(mut ev: Evidence, provenance: EvidenceProvenance) -> Evidence {
+    match provenance {
+        EvidenceProvenance::EngineGenerated => {}
+        EvidenceProvenance::InlineEvent => {
+            ev.observed = false;
+            if matches!(
+                ev.state,
+                Some(EvidenceState::Observed) | Some(EvidenceState::Verified)
+            ) {
+                ev.state = Some(EvidenceState::SelfReported);
+            }
+        }
+        EvidenceProvenance::CallerSupplied { trusted } => {
+            ev.observed = trusted;
+            if trusted {
+                if ev.state == Some(EvidenceState::Verified) {
+                    ev.state = Some(EvidenceState::Observed);
+                }
+            } else if matches!(
+                ev.state,
+                Some(EvidenceState::Observed) | Some(EvidenceState::Verified)
+            ) {
+                ev.state = Some(EvidenceState::SelfReported);
+            }
+        }
+    }
+    ev
 }
 
 /// Evidence index with conflict detection. Later conflicting definitions are

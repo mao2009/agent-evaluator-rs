@@ -1,0 +1,12 @@
+[
+  {
+    "id": "rt-1",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-2",
+    "kind": "runtime_result",
+    "observed": true
+  }
+]

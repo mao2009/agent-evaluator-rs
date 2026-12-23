@@ -83,7 +83,7 @@ Implemented protections:
 - duplicate event detection (identical duplicates ignored; conflicting duplicates are fatal);
 - conflicting evidence definitions detected, never merged;
 - checked integer arithmetic for every score accumulation;
-- self-reported evidence never counts as verified; declared "verified" without observation is downgraded;
+- evidence provenance comes from the ingestion channel: inline event evidence is always self-reported, caller-supplied evidence files/reports are trusted only by an explicit `[evidence]` policy decision, and only adapters inside the evaluator can produce observed/verified evidence; declared "verified" without verification is downgraded;
 - owner approval is never generated or inferred;
 - policy and evaluated output are separated; policy tampering is a hard constraint failure;
 - free-form report text is not copied into output;

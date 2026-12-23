@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use agent_evaluator_core::context::SessionInput;
 use agent_evaluator_core::engine::Engine;
-use agent_evaluator_core::input::{parse_events_bytes, parse_policy_str};
+use agent_evaluator_core::input::{parse_events_bytes, parse_evidence_bytes, parse_policy_str};
 use agent_evaluator_core::policy::Policy;
 
 fn root() -> PathBuf {
@@ -51,11 +51,15 @@ fn oss_pce_cd_bios_profile_evaluates_stage6_session() {
     let policy: Policy = parse_policy_str(&policy_text, "profiles/oss-pce-cd-bios.toml").unwrap();
     let events_bytes = read(&base.join("fixtures/profiles/oss-pce-cd-bios-session/events.jsonl"));
     let events = parse_events_bytes(&events_bytes, &policy.limits, "profile-session").unwrap();
+    let evidence_bytes =
+        read(&base.join("fixtures/profiles/oss-pce-cd-bios-session/evidence.json"));
+    let evidence =
+        parse_evidence_bytes(&evidence_bytes, &policy.limits, "profile-session").unwrap();
     let engine = Engine::new(policy).unwrap();
     let eval = engine
         .evaluate(SessionInput {
             events,
-            evidence: Vec::new(),
+            evidence,
             git: None,
         })
         .unwrap();

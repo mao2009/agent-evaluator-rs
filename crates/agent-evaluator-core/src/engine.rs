@@ -65,17 +65,23 @@ impl Engine {
         let session_id = session_ids.iter().next().map(|s| s.to_string());
 
         // 3. Evidence: explicit entries, inline entries, and git facts.
-        let mut explicit_evidence = input.evidence.clone();
+        let caller_evidence = input.evidence.clone();
         let mut git = input.git.clone();
+        let mut engine_evidence = Vec::new();
         if let Some(g) = git.as_mut() {
-            explicit_evidence.push(git_commit_evidence(g));
+            engine_evidence.push(git_commit_evidence(g));
             if g.base_sha.is_some() {
-                explicit_evidence.push(git_diff_evidence(g));
+                engine_evidence.push(git_diff_evidence(g));
             }
             // Deterministic order regardless of caller ordering.
             g.changed_files.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        let evidence_index = build_evidence_index(&explicit_evidence, &events);
+        let evidence_index = build_evidence_index(
+            &caller_evidence,
+            policy.evidence.trust_evidence_file,
+            &engine_evidence,
+            &events,
+        );
 
         // 4. Task graph.
         let tasks = TaskGraph::build(policy, &events);

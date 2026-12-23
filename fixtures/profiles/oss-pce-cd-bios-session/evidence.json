@@ -1,0 +1,87 @@
+[
+  {
+    "id": "build-1",
+    "kind": "build_result",
+    "observed": true
+  },
+  {
+    "id": "build-2",
+    "kind": "build_result",
+    "observed": true
+  },
+  {
+    "id": "diff-1",
+    "kind": "git_diff",
+    "observed": true
+  },
+  {
+    "id": "diff-2",
+    "kind": "git_diff",
+    "observed": true
+  },
+  {
+    "id": "diff-3",
+    "kind": "git_diff",
+    "observed": true
+  },
+  {
+    "id": "diff-4",
+    "kind": "git_diff",
+    "observed": true
+  },
+  {
+    "id": "review-1",
+    "kind": "review_result",
+    "observed": true
+  },
+  {
+    "id": "review-2",
+    "kind": "review_result",
+    "observed": true
+  },
+  {
+    "id": "rt-1",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-2",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-3",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-4",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-5",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-6",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-7",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "rt-8",
+    "kind": "runtime_result",
+    "observed": true
+  },
+  {
+    "id": "test-1",
+    "kind": "test_result",
+    "observed": true
+  }
+]
