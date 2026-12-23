@@ -6,7 +6,11 @@ fn name_status_z_is_parsed_pairwise() {
     let dir = TempDir::new().unwrap();
     let repo = dir.path();
     let run = |args: &[&str]| {
-        let o = Command::new("git").args(args).current_dir(repo).output().unwrap();
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     };
     std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -18,10 +22,37 @@ fn name_status_z_is_parsed_pairwise() {
     run(&["commit", "-qm", "one"]);
     std::fs::write(repo.join("src/a.c"), "b\n").unwrap();
     run(&["commit", "-qam", "two"]);
-    let base = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD~1"]).current_dir(repo).output().unwrap().stdout).unwrap().trim().to_string();
-    let head = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(repo).output().unwrap().stdout).unwrap().trim().to_string();
+    let base = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD~1"])
+            .current_dir(repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
 
-    let gc = agent_evaluator_core::git::collect(repo, Some(&base), Some(&head), &agent_evaluator_core::limits::Limits::default(), 30).unwrap();
+    let gc = agent_evaluator_core::git::collect(
+        repo,
+        Some(&base),
+        Some(&head),
+        &agent_evaluator_core::limits::Limits::default(),
+        30,
+    )
+    .unwrap();
     assert_eq!(gc.changed_files.len(), 1);
     assert_eq!(gc.changed_files[0].path, "src/a.c");
     assert_eq!(gc.changed_files[0].status, "M");
