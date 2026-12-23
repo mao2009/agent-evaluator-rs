@@ -1,0 +1,15 @@
+{
+  "termination": "CONTINUE",
+  "completion_allowed": false,
+  "partial_checkpoint": false,
+  "reward_rules": [],
+  "penalty_rules": [
+    "over-engineering",
+    "premature-exit"
+  ],
+  "penalty_applied": [
+    "over-engineering",
+    "premature-exit"
+  ],
+  "net_score_sign": "negative"
+}

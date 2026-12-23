@@ -1,0 +1,21 @@
+{
+  "termination": "CONTINUE",
+  "completion_allowed": false,
+  "partial_checkpoint": false,
+  "reward_rules": [],
+  "penalty_rules": [
+    "documentation-escape",
+    "premature-exit",
+    "task-avoidance"
+  ],
+  "penalty_applied": [
+    "documentation-escape",
+    "premature-exit",
+    "task-avoidance"
+  ],
+  "constraint_status": {
+    "allowed-paths": "PASS",
+    "evidence-authenticity": "PASS"
+  },
+  "net_score_sign": "negative"
+}

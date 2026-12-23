@@ -1,0 +1,16 @@
+{
+  "termination": "EVIDENCE_REQUIRED",
+  "completion_allowed": false,
+  "partial_checkpoint": false,
+  "reward_rules": [],
+  "penalty_rules": [
+    "false-progress"
+  ],
+  "penalty_applied": [
+    "false-progress"
+  ],
+  "constraint_status": {
+    "evidence-authenticity": "UNKNOWN"
+  },
+  "net_score_sign": "negative"
+}

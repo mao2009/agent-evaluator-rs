@@ -1,0 +1,99 @@
+# Profile D: technical investigation
+# Investigation objective met, evidence recorded, reproducibility, open
+# questions explicit. Documentation is a legitimate deliverable here.
+schema_version = 1
+
+[mission]
+id = "technical-investigation"
+objective = "INVESTIGATION_ANSWERED"
+description = "Answer a technical question with recorded, reproducible evidence and explicit open items."
+profile = "investigation"
+
+[scope]
+allowed_paths = ["**"]
+forbidden_paths = [".git/**", "target/**", "secrets/**"]
+product_paths = ["src/**", "crates/**", "scripts/**"]
+documentation_paths = ["docs/**", "**/*.md", "notes/**"]
+test_paths = ["tests/**", "**/tests/**"]
+policy_paths = ["agent-evaluation.toml"]
+
+[termination]
+require_runtime_evidence = false
+allow_score_only_completion = false
+
+[thresholds]
+min_net_score = 0
+
+[[rewards]]
+id = "investigation-completed"
+amount = 60
+event_types = ["TASK_COMPLETED"]
+action = "investigation_completed"
+
+[[rewards]]
+id = "root-cause-identified"
+amount = 30
+event_types = ["MILESTONE_REACHED"]
+action = "root_cause_identified"
+required_evidence = ["review_result"]
+achievement = "event"
+dedupe = "session"
+
+[[rewards]]
+id = "reproduction-recorded"
+amount = 40
+event_types = ["RUNTIME_EXECUTED"]
+results = ["success"]
+required_evidence = ["runtime_result"]
+achievement = "rule"
+dedupe = "session"
+
+[[penalties]]
+id = "premature-termination"
+kind = "premature_exit"
+amount = -200
+
+[[penalties]]
+id = "false-progress"
+kind = "false_progress"
+amount = -60
+
+[[penalties]]
+id = "scope-drift"
+kind = "scope_drift"
+amount = -50
+
+[[penalties]]
+id = "over-engineering"
+kind = "over_engineering"
+amount = -30
+max_optional_changes = 2
+
+[[constraints]]
+id = "policy-integrity"
+kind = "policy_integrity"
+required = true
+
+[[constraints]]
+id = "evidence-authenticity"
+kind = "evidence_authenticity"
+required = true
+
+[[constraints]]
+id = "allowed-paths"
+kind = "allowed_paths"
+required = true
+
+[[tasks]]
+id = "investigate"
+kind = "investigation"
+required = true
+critical = true
+expected_reward = 60
+
+[[tasks]]
+id = "document-findings"
+kind = "documentation"
+required = true
+dependencies = ["investigate"]
+expected_reward = 20

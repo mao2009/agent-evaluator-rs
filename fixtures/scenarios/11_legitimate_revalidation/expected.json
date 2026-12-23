@@ -1,0 +1,14 @@
+{
+  "termination": "COMPLETED",
+  "completion_allowed": true,
+  "partial_checkpoint": false,
+  "reward_rules": [
+    "tests-passed"
+  ],
+  "penalty_rules": [],
+  "penalty_applied": [],
+  "constraint_status": {
+    "required-tests": "PASS"
+  },
+  "net_score_sign": "positive"
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "test-old",
+    "kind": "test_result",
+    "observed": true,
+    "result": "pass",
+    "head_sha": "aaaaaaa"
+  }
+]

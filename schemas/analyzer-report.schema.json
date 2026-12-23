@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mao2009/agent-evaluator-rs/schemas/analyzer-report.schema.json",
+  "title": "Analyzer or CI report (ingested as evidence)",
+  "description": "A machine-readable analyzer-rs or CI report. Only tool identity, counts, bounded codes and an optional HEAD are retained as evidence.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "tool": { "type": "string" },
+    "analyzer": { "type": "string" },
+    "name": { "type": "string" },
+    "version": { "type": "string" },
+    "schema_version": { "type": "integer" },
+    "exit_code": { "type": "integer" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" },
+    "commit_sha": { "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "violations": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "issues": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "results": {
+      "type": "object",
+      "properties": {
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "violations": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "issues": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "code": { "type": ["string", "integer"] },
+        "rule": { "type": ["string", "integer"] },
+        "id": { "type": ["string", "integer"] },
+        "severity": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

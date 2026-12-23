@@ -1,0 +1,3 @@
+{"schema_version": 1, "event_id": "e1", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:01Z", "event_type": "TASK_ASSIGNED", "task_id": "t1"}
+{"schema_version": 1, "event_id": "e2", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:02Z", "event_type": "TASK_BLOCKED", "task_id": "t1", "blocker": {"description": "owner must choose the ABI", "owner_action_required": true, "evidence_refs": ["owner-question"]}, "evidence_refs": ["owner-question"]}
+{"schema_version": 1, "event_id": "e3", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:03Z", "event_type": "TERMINATION_REQUESTED", "metadata": {"reason": "waiting_owner"}}

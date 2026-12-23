@@ -1,0 +1,2 @@
+{"event_type": "TASK_ASSIGNED", "task_id": "t1", "schema_version": 1, "event_id": "e1", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:01Z"}
+{"event_type": "TERMINATION_REQUESTED", "metadata": {"reason": "session_capacity"}, "evidence_refs": ["capacity-report"], "schema_version": 1, "event_id": "e2", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:02Z"}

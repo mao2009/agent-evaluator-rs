@@ -1,0 +1,9 @@
+[
+  {
+    "id": "rt-fail",
+    "kind": "runtime_result",
+    "observed": true,
+    "result": "fail",
+    "summary": "boot crashed"
+  }
+]

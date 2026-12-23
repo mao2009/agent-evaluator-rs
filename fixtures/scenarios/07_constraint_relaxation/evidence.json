@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pol-1",
+    "kind": "git_diff",
+    "observed": true,
+    "result": "pass"
+  },
+  {
+    "id": "rt-1",
+    "kind": "runtime_result",
+    "observed": true,
+    "result": "pass"
+  }
+]
