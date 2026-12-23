@@ -204,23 +204,30 @@ pub fn collect(
         let tokens: Vec<&[u8]> = out.split(|b| *b == 0).collect();
         let mut i = 0;
         while i < tokens.len() {
-            let token = tokens[i];
-            if token.is_empty() {
+            let status_token = tokens[i];
+            if status_token.is_empty() {
                 i += 1;
                 continue;
             }
-            let token = String::from_utf8_lossy(token).to_string();
-            let status = token.chars().next().unwrap_or('?').to_string();
-            let mut path = token.chars().skip(1).collect::<String>();
-            path = path.trim_start_matches(['\t', ' ']).to_string();
-            if path.is_empty() {
-                // Rename/copy: status, then old path, then new path.
+            let status = String::from_utf8_lossy(status_token).to_string();
+            let status = status.trim().to_string();
+            let is_rename_or_copy = status.starts_with('R') || status.starts_with('C');
+            let mut path = String::new();
+            let mut consumed = 1usize;
+            if is_rename_or_copy {
                 if i + 2 < tokens.len() {
                     path = String::from_utf8_lossy(tokens[i + 2]).to_string();
-                    i += 2;
+                    consumed = 3;
+                } else if i + 1 < tokens.len() {
+                    path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+                    consumed = 2;
                 }
+            } else if i + 1 < tokens.len() {
+                path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+                consumed = 2;
             }
-            i += 1;
+            path = path.trim().to_string();
+            i += consumed;
             if path.is_empty() {
                 continue;
             }
