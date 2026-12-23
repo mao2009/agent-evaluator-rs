@@ -171,6 +171,11 @@ pub fn ingest_analyzer_report(
     if let Some(code) = exit_code {
         ev.metadata.insert("exit_code".into(), Value::from(code));
     }
+    ev.result = Some(match exit_code {
+        Some(0) => crate::evidence::EvidenceResult::Pass,
+        Some(_) => crate::evidence::EvidenceResult::Fail,
+        None => crate::evidence::EvidenceResult::Unknown,
+    });
     if !codes.is_empty() {
         ev.metadata.insert(
             "codes".into(),

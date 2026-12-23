@@ -306,6 +306,7 @@ fn git_commit_evidence(git: &GitContext) -> Evidence {
     e.source = Some("git".into());
     e.head_sha = Some(git.head_sha.clone());
     e.observed = true;
+    e.result = Some(crate::evidence::EvidenceResult::Pass);
     e.summary = Some(format!("HEAD is {}", git.head_sha));
     e
 }
@@ -316,6 +317,7 @@ fn git_diff_evidence(git: &GitContext) -> Evidence {
     e.head_sha = Some(git.head_sha.clone());
     e.base_sha = git.base_sha.clone();
     e.observed = true;
+    e.result = Some(crate::evidence::EvidenceResult::Pass);
     e.summary = Some(format!(
         "{} changed file(s) between {} and {}",
         git.changed_files.len(),
