@@ -33,4 +33,5 @@ jobs:
           ./target/release/agent-evaluator --version
           ./target/release/agent-evaluator gate \
             --policy profiles/oss-pce-cd-bios.toml \
-            --events fixtures/profiles/oss-pce-cd-bios-session/events.jsonl
+            --events fixtures/profiles/oss-pce-cd-bios-session/events.jsonl \
+            --evidence fixtures/profiles/oss-pce-cd-bios-session/evidence.json
