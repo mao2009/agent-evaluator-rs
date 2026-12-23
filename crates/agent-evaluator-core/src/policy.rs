@@ -191,12 +191,18 @@ pub struct RewardRule {
     pub required_evidence: Vec<EvidenceKind>,
     #[serde(default)]
     pub accepted_evidence_states: Vec<EvidenceState>,
+    /// Evidence outcomes that may back this reward. Default: pass only.
+    #[serde(default)]
+    pub accepted_evidence_results: Vec<crate::evidence::EvidenceResult>,
     #[serde(default)]
     pub achievement: AchievementKey,
     #[serde(default)]
     pub dedupe: DedupeScope,
     #[serde(default)]
     pub max_awards: Option<u32>,
+    /// Cap on awards for this rule per task, across achievement ids.
+    #[serde(default)]
+    pub max_awards_per_task: Option<u32>,
     #[serde(default)]
     pub priority: i32,
     /// Optional task link, used by the recommendation engine.
@@ -210,6 +216,14 @@ impl RewardRule {
             vec![EvidenceState::Observed, EvidenceState::Verified]
         } else {
             self.accepted_evidence_states.clone()
+        }
+    }
+
+    pub fn accepted_results(&self) -> Vec<crate::evidence::EvidenceResult> {
+        if self.accepted_evidence_results.is_empty() {
+            vec![crate::evidence::EvidenceResult::Pass]
+        } else {
+            self.accepted_evidence_results.clone()
         }
     }
 
@@ -309,6 +323,8 @@ pub struct ConstraintRule {
     #[serde(default)]
     pub accepted_states: Vec<EvidenceState>,
     #[serde(default)]
+    pub accepted_results: Vec<crate::evidence::EvidenceResult>,
+    #[serde(default)]
     pub actions: Vec<String>,
     #[serde(default)]
     pub min_verified: Option<u32>,
@@ -322,6 +338,14 @@ impl ConstraintRule {
             vec![EvidenceState::Observed, EvidenceState::Verified]
         } else {
             self.accepted_states.clone()
+        }
+    }
+
+    pub fn accepted_results(&self) -> Vec<crate::evidence::EvidenceResult> {
+        if self.accepted_results.is_empty() {
+            vec![crate::evidence::EvidenceResult::Pass]
+        } else {
+            self.accepted_results.clone()
         }
     }
 }
@@ -395,6 +419,9 @@ pub struct Thresholds {
 pub struct GitPolicy {
     #[serde(default)]
     pub require_head_pinned: bool,
+    /// Wall-clock limit for one git invocation.
+    #[serde(default = "default_git_timeout")]
+    pub timeout_seconds: u64,
     #[serde(default = "default_true")]
     pub forbid_direct_main_commit: bool,
     /// Verify FileHash evidence against git blobs when a repo is provided.
@@ -402,10 +429,15 @@ pub struct GitPolicy {
     pub verify_file_hashes: bool,
 }
 
+fn default_git_timeout() -> u64 {
+    30
+}
+
 impl Default for GitPolicy {
     fn default() -> Self {
         Self {
             require_head_pinned: false,
+            timeout_seconds: 30,
             forbid_direct_main_commit: true,
             verify_file_hashes: true,
         }
@@ -428,6 +460,15 @@ pub struct EvidencePolicy {
     pub trust_external_reports: bool,
 }
 
+/// Multi-session continuation. Off by default: mixing sessions silently
+/// could hide an unfinished session.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPolicy {
+    #[serde(default)]
+    pub allow_continuation: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -439,6 +480,8 @@ pub struct Policy {
     pub actions: ActionsPolicy,
     #[serde(default)]
     pub evidence: EvidencePolicy,
+    #[serde(default)]
+    pub session: SessionPolicy,
     #[serde(default)]
     pub rewards: Vec<RewardRule>,
     #[serde(default)]
@@ -470,6 +513,7 @@ impl Default for Policy {
             scope: ScopePolicy::default(),
             actions: ActionsPolicy::default(),
             evidence: EvidencePolicy::default(),
+            session: SessionPolicy::default(),
             rewards: Vec::new(),
             penalties: Vec::new(),
             constraints: Vec::new(),
@@ -558,6 +602,12 @@ impl Policy {
             }
             if r.max_awards == Some(0) {
                 return fail(format!("reward {:?} max_awards must be positive", r.id));
+            }
+            if r.max_awards_per_task == Some(0) {
+                return fail(format!(
+                    "reward {:?} max_awards_per_task must be positive",
+                    r.id
+                ));
             }
         }
 

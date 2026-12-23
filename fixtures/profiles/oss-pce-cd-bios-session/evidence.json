@@ -2,86 +2,103 @@
   {
     "id": "build-1",
     "kind": "build_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "build-2",
     "kind": "build_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "diff-1",
     "kind": "git_diff",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "diff-2",
     "kind": "git_diff",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "diff-3",
     "kind": "git_diff",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "diff-4",
     "kind": "git_diff",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "review-1",
     "kind": "review_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "review-2",
     "kind": "review_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-1",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-2",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-3",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-4",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-5",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-6",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-7",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-8",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "test-1",
     "kind": "test_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   }
 ]

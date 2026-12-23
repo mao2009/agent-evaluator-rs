@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
-pub fn run(default_policy: Option<Policy>) -> Result<i32, String> {
+pub fn run(default_policy: Option<Policy>, locked: bool) -> Result<i32, String> {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let stdout = std::io::stdout();
@@ -52,7 +52,7 @@ pub fn run(default_policy: Option<Policy>) -> Result<i32, String> {
                 continue;
             }
         };
-        if let Some(response) = handle(request, default_policy.as_ref()) {
+        if let Some(response) = handle(request, default_policy.as_ref(), locked) {
             write_message(&mut writer, &response)?;
         }
     }
@@ -106,7 +106,7 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn handle(request: Value, default_policy: Option<&Policy>) -> Option<Value> {
+fn handle(request: Value, default_policy: Option<&Policy>, locked: bool) -> Option<Value> {
     let Some(obj) = request.as_object() else {
         return Some(error_response(
             Value::Null,
@@ -147,7 +147,7 @@ fn handle(request: Value, default_policy: Option<&Policy>) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-            let result = match dispatch_tool(name, &arguments, default_policy) {
+            let result = match dispatch_tool(name, &arguments, default_policy, locked) {
                 Ok(value) => tool_ok(&value),
                 Err(message) => tool_err(&message),
             };
@@ -241,6 +241,7 @@ fn dispatch_tool(
     name: &str,
     args: &Value,
     default_policy: Option<&Policy>,
+    locked: bool,
 ) -> Result<Value, String> {
     let common: Vec<&str> = vec!["policy_toml", "events", "evidence_json", "analyzer_reports"];
     let allowed: Vec<&str> = match name {
@@ -267,7 +268,7 @@ fn dispatch_tool(
     }
     match name {
         "validate_policy" => {
-            let policy = parse_policy_arg(args, default_policy)?;
+            let policy = parse_policy_arg(args, default_policy, locked)?;
             Ok(json!({
                 "valid": true,
                 "schema_version": policy.schema_version,
@@ -297,7 +298,7 @@ fn dispatch_tool(
         | "check_termination"
         | "recommend_next_task"
         | "get_evaluation_report" => {
-            let policy = parse_policy_arg(args, default_policy)?;
+            let policy = parse_policy_arg(args, default_policy, locked)?;
             let input = session_arg(args, &policy)?;
             let task_filter = args
                 .get("task_id")
@@ -354,7 +355,14 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("{key} is required and must be a string"))
 }
 
-fn parse_policy_arg(args: &Value, default_policy: Option<&Policy>) -> Result<Policy, String> {
+fn parse_policy_arg(
+    args: &Value,
+    default_policy: Option<&Policy>,
+    locked: bool,
+) -> Result<Policy, String> {
+    if locked && args.get("policy_toml").is_some() {
+        return Err("policy is locked by the server operator; policy_toml is not accepted".into());
+    }
     match args.get("policy_toml").and_then(Value::as_str) {
         Some(text) => {
             if text.len() > Limits::default().max_input_bytes {
@@ -412,7 +420,7 @@ mod tests {
     #[test]
     fn initialize_negotiates_protocol() {
         let req = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}});
-        let resp = handle(req, None).unwrap();
+        let resp = handle(req, None, false).unwrap();
         assert_eq!(resp["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(resp["result"]["serverInfo"]["name"], "agent-evaluator");
     }
@@ -420,20 +428,20 @@ mod tests {
     #[test]
     fn notification_has_no_response() {
         let req = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
-        assert!(handle(req, None).is_none());
+        assert!(handle(req, None, false).is_none());
     }
 
     #[test]
     fn unknown_method_is_an_error() {
         let req = json!({"jsonrpc":"2.0","id":"x","method":"nope"});
-        let resp = handle(req, None).unwrap();
+        let resp = handle(req, None, false).unwrap();
         assert_eq!(resp["error"]["code"], -32601);
     }
 
     #[test]
     fn tools_are_listed() {
         let req = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
-        let resp = handle(req, None).unwrap();
+        let resp = handle(req, None, false).unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 9);
     }
@@ -447,7 +455,7 @@ mod tests {
                 "events":"{\"schema_version\":1,\"event_id\":\"e1\",\"session_id\":\"s\",\"agent_id\":\"a\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"event_type\":\"SESSION_STARTED\"}"
             }}
         });
-        let resp = handle(req, None).unwrap();
+        let resp = handle(req, None, false).unwrap();
         assert_eq!(resp["result"]["isError"], false, "{resp}");
         let text = resp["result"]["content"][0]["text"].as_str().unwrap();
         let parsed: Value = serde_json::from_str(text).unwrap();
@@ -456,12 +464,34 @@ mod tests {
     }
 
     #[test]
+    fn locked_policy_cannot_be_overridden_by_request() {
+        let policy = Policy::from_toml_str(
+            "schema_version = 1\n[mission]\nid = \"locked\"\nobjective = \"o\"\n",
+        )
+        .unwrap();
+        let req = json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"validate_policy","arguments":{
+                "policy_toml":"schema_version = 1\n[mission]\nid = \"other\"\nobjective = \"o\"\n"
+            }}
+        });
+        let resp = handle(req, Some(&policy), true).unwrap();
+        assert_eq!(resp["result"]["isError"], true);
+        let req = json!({
+            "jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":"validate_policy","arguments":{}}
+        });
+        let resp = handle(req, Some(&policy), true).unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+    }
+
+    #[test]
     fn tool_errors_are_flagged_not_crashing() {
         let req = json!({
             "jsonrpc":"2.0","id":1,"method":"tools/call",
             "params":{"name":"evaluate_session","arguments":{"policy_toml":"not toml","events":""}}
         });
-        let resp = handle(req, None).unwrap();
+        let resp = handle(req, None, false).unwrap();
         assert_eq!(resp["result"]["isError"], true);
     }
 }

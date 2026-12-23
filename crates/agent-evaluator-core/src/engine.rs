@@ -53,16 +53,22 @@ impl Engine {
         // 1. Deterministic event order, duplicate detection.
         let (events, mut warnings) = dedupe_events(input.events)?;
 
-        // 2. One session per evaluation.
-        let session_ids: BTreeSet<&str> = events.iter().map(|e| e.session_id.as_str()).collect();
-        if session_ids.len() > 1 {
+        // 2. Sessions: one, or an explicit continuation chain when the policy
+        //    allows it. History is never silently merged.
+        let mut session_ids: Vec<String> = Vec::new();
+        for e in &events {
+            if !session_ids.contains(&e.session_id) {
+                session_ids.push(e.session_id.clone());
+            }
+        }
+        if session_ids.len() > 1 && !policy.session.allow_continuation {
             return Err(EvalError::event(format!(
-                "events belong to {} sessions ({}); evaluate one session at a time",
+                "events belong to {} sessions ({}); set [session] allow_continuation = true to evaluate a continuation chain",
                 session_ids.len(),
-                session_ids.iter().copied().collect::<Vec<_>>().join(", ")
+                session_ids.join(", ")
             )));
         }
-        let session_id = session_ids.iter().next().map(|s| s.to_string());
+        let session_id = events.last().map(|e| e.session_id.clone());
 
         // 3. Evidence: explicit entries, inline entries, and git facts.
         let caller_evidence = input.evidence.clone();
@@ -76,7 +82,7 @@ impl Engine {
             // Deterministic order regardless of caller ordering.
             g.changed_files.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        let evidence_index = build_evidence_index(
+        let mut evidence_index = build_evidence_index(
             &caller_evidence,
             policy.evidence.trust_evidence_file,
             &engine_evidence,
@@ -87,8 +93,28 @@ impl Engine {
         let tasks = TaskGraph::build(policy, &events);
         warnings.extend(tasks.warnings.iter().cloned());
 
-        // 5. Context.
+        // 5. Bind evidence to this repository/HEAD/policy. Evidence produced
+        //    elsewhere is invalidated rather than reused.
+        let head_for_binding = git
+            .as_ref()
+            .map(|g| g.head_sha.as_str())
+            .or_else(|| events.iter().rev().find_map(|e| e.commit_sha.as_deref()));
+        let repository_for_binding = events
+            .iter()
+            .find_map(|e| e.repository.as_deref())
+            .filter(|r| !r.is_empty());
+        let policy_digest = crate::digest::policy_digest(policy);
+        evidence_index.bind_subjects(head_for_binding, repository_for_binding, &policy_digest);
+
+        // 6. Context.
         let ctx = EvalContext::new(policy, &events, &tasks, &evidence_index, git.as_ref());
+        if let Some(g) = &git {
+            if g.dirty {
+                warnings.push(
+                    "git worktree is dirty: test evidence cannot be attributed to HEAD".into(),
+                );
+            }
+        }
 
         // 6. Rewards and constraints.
         let rewards = evaluate_rewards(&ctx)?;
@@ -238,11 +264,25 @@ impl Engine {
         warnings.sort();
         warnings.dedup();
 
+        let evidence_ids: Vec<String> = evidence_index.iter().map(|(id, _)| id.clone()).collect();
+        let audit = crate::evaluation::AuditInfo {
+            evaluator_version: format!("agent-evaluator-core {}", env!("CARGO_PKG_VERSION")),
+            evaluator_build: option_env!("AGENT_EVALUATOR_BUILD_ID")
+                .unwrap_or("local")
+                .to_string(),
+            policy_digest,
+            input_digest: crate::digest::input_digest(&events, &caller_evidence, git.as_ref()),
+            repository: ctx.repository().map(str::to_string),
+            evaluated_head: ctx.head.map(str::to_string),
+            evidence_ids,
+        };
+
         Ok(Evaluation {
             schema_version: EVALUATION_SCHEMA_VERSION,
             mission_id: policy.mission.id.clone(),
             mission_objective: policy.mission.objective.clone(),
             session_id,
+            session_ids,
             head_sha: ctx.head.map(str::to_string),
             base_sha: ctx.base.map(str::to_string),
             score,
@@ -255,6 +295,7 @@ impl Engine {
             tasks: task_summary,
             evidence: evidence_summary,
             confidence,
+            audit,
             warnings,
         })
     }
@@ -300,6 +341,10 @@ fn summarize_evidence(ctx: &EvalContext<'_>, events: &[crate::event::Event]) -> 
         *summary
             .by_kind
             .entry(kind_label(ev.kind).to_string())
+            .or_default() += 1;
+        *summary
+            .by_result
+            .entry(result_label(ev.effective_result()).to_string())
             .or_default() += 1;
         if state.is_problem() || state == EvidenceState::SelfReported {
             summary.problems.push(EvidenceProblem {
@@ -393,6 +438,16 @@ pub fn state_label(state: EvidenceState) -> &'static str {
         EvidenceState::Invalid => "invalid",
         EvidenceState::Stale => "stale",
         EvidenceState::Conflicting => "conflicting",
+    }
+}
+
+pub fn result_label(result: crate::evidence::EvidenceResult) -> &'static str {
+    use crate::evidence::EvidenceResult::*;
+    match result {
+        Pass => "pass",
+        Fail => "fail",
+        Unknown => "unknown",
+        NotApplicable => "not_applicable",
     }
 }
 

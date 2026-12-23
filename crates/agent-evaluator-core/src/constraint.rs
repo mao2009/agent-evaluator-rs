@@ -47,28 +47,60 @@ fn evaluate_constraint(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> Constrai
 }
 
 fn required_evidence(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> ConstraintResult {
-    let accepted = rule.accepted_states();
+    let accepted_states = rule.accepted_states();
+    let accepted_results = rule.accepted_results();
     let mut ok = Vec::new();
     let mut unverified = Vec::new();
     let mut invalid = Vec::new();
+    let mut failed = Vec::new();
     for kind in &rule.evidence {
-        let found = ctx.evidence_of_kind(*kind);
-        if let Some((id, _)) = found.iter().find(|(_, st)| accepted.contains(st)) {
-            ok.push(id.clone());
+        let entries = ctx.evidence_of_kind(*kind);
+        if entries.is_empty() {
+            unverified.push(format!("{kind:?} evidence is missing"));
             continue;
         }
-        match found
-            .iter()
-            .find(|(_, st)| st.is_problem() && !matches!(st, EvidenceState::Stale))
-        {
-            Some((id, st)) => invalid.push(format!("{kind:?} evidence {id:?} is {st:?}")),
-            None => match found.first() {
-                Some((id, st)) => unverified.push(format!("{kind:?} evidence {id:?} is {st:?}")),
-                None => unverified.push(format!("{kind:?} evidence is missing")),
-            },
+        for (id, state) in &entries {
+            let result = ctx
+                .evidence
+                .get(id)
+                .map(|e| e.effective_result())
+                .unwrap_or(crate::evidence::EvidenceResult::Unknown);
+            match state {
+                EvidenceState::Invalid | EvidenceState::Conflicting => {
+                    invalid.push(format!("{kind:?} evidence {id:?} is {state:?}"))
+                }
+                EvidenceState::Stale => unverified.push(format!(
+                    "{kind:?} evidence {id:?} is stale (not for the current HEAD)"
+                )),
+                EvidenceState::SelfReported | EvidenceState::Missing => {
+                    unverified.push(format!("{kind:?} evidence {id:?} is {state:?}"))
+                }
+                _ if !accepted_states.contains(state) => unverified.push(format!(
+                    "{kind:?} evidence {id:?} is {state:?}, which the policy does not accept"
+                )),
+                _ => {
+                    if result == crate::evidence::EvidenceResult::Fail {
+                        failed.push(format!("{kind:?} evidence {id:?} reports FAIL"));
+                    } else if accepted_results.contains(&result) {
+                        ok.push(id.clone());
+                    } else {
+                        unverified.push(format!(
+                            "{kind:?} evidence {id:?} has result {result:?}, which the policy does not accept"
+                        ));
+                    }
+                }
+            }
         }
     }
-    if !invalid.is_empty() {
+    if !failed.is_empty() {
+        result(
+            rule,
+            ConstraintStatus::Fail,
+            "required evidence reports a failed outcome",
+            ok,
+            failed,
+        )
+    } else if !invalid.is_empty() {
         result(
             rule,
             ConstraintStatus::Fail,
@@ -76,11 +108,11 @@ fn required_evidence(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> Constraint
             ok,
             invalid,
         )
-    } else if !unverified.is_empty() {
+    } else if !unverified.is_empty() || ok.is_empty() {
         result(
             rule,
             ConstraintStatus::Unknown,
-            "required evidence is missing or not externally verified",
+            "required evidence is missing, stale or not externally verified",
             ok,
             unverified,
         )
@@ -88,7 +120,7 @@ fn required_evidence(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> Constraint
         result(
             rule,
             ConstraintStatus::Pass,
-            "all required evidence is present and acceptable",
+            "all required evidence is present, acceptable and passing",
             ok,
             Vec::new(),
         )
@@ -175,38 +207,85 @@ fn allowed_paths(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> ConstraintResu
 }
 
 fn required_tests(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> ConstraintResult {
+    use crate::evidence::EvidenceResult;
     let min = rule.min_verified.unwrap_or(1) as usize;
     let at_head = rule.at_current_head.unwrap_or(true);
-    let accepted = rule.accepted_states();
-    let tests = ctx.evidence_of_kind(EvidenceKind::TestResult);
-    let good: Vec<String> = tests
-        .iter()
-        .filter(|(_, st)| accepted.contains(st))
-        .map(|(id, _)| id.clone())
-        .collect();
+    let accepted_states = rule.accepted_states();
+    let accepted_results = rule.accepted_results();
     if at_head && ctx.head.is_none() {
         return result(
             rule,
             ConstraintStatus::Unknown,
             "current HEAD is unknown, so tests cannot be tied to it",
-            good,
+            Vec::new(),
             vec!["no HEAD recorded in events, evidence or git context".into()],
         );
     }
-    if good.len() >= min {
+    if ctx.git.is_some_and(|g| g.dirty) {
+        return result(
+            rule,
+            ConstraintStatus::Unknown,
+            "the git worktree is dirty, so test evidence cannot be attributed to HEAD",
+            Vec::new(),
+            vec!["uncommitted changes exist; commit or record a worktree digest".into()],
+        );
+    }
+    let current = ctx
+        .evidence
+        .current_result(EvidenceKind::TestResult, ctx.head);
+    let tests = ctx.evidence_of_kind(EvidenceKind::TestResult);
+    let good: Vec<String> = tests
+        .iter()
+        .filter(|(id, state)| {
+            accepted_states.contains(state)
+                && accepted_results.contains(
+                    &ctx.evidence
+                        .get(id)
+                        .map(|e| e.effective_result())
+                        .unwrap_or(EvidenceResult::Unknown),
+                )
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    if current == EvidenceResult::Fail {
+        let violations: Vec<String> = tests
+            .iter()
+            .filter(|(id, _)| {
+                ctx.evidence
+                    .get(id)
+                    .is_some_and(|e| e.effective_result() == EvidenceResult::Fail)
+            })
+            .map(|(id, _)| format!("test evidence {id:?} reports FAIL"))
+            .collect();
+        return result(
+            rule,
+            ConstraintStatus::Fail,
+            "the current test evidence reports a failure",
+            good,
+            violations,
+        );
+    }
+    if current == EvidenceResult::Pass && good.len() >= min {
         return result(
             rule,
             ConstraintStatus::Pass,
-            format!("{min} required verified test result(s) are present at the current HEAD"),
+            format!(
+                "{min} required verified passing test result(s) are present at the current HEAD"
+            ),
             good,
             Vec::new(),
         );
     }
     let mut problems = Vec::new();
-    for (id, st) in &tests {
-        match st {
+    for (id, state) in &tests {
+        let r = ctx
+            .evidence
+            .get(id)
+            .map(|e| e.effective_result())
+            .unwrap_or(EvidenceResult::Unknown);
+        match state {
             EvidenceState::Invalid | EvidenceState::Conflicting => {
-                problems.push(format!("test evidence {id:?} is {st:?}"))
+                problems.push(format!("test evidence {id:?} is {state:?}"))
             }
             EvidenceState::Stale => problems.push(format!(
                 "test evidence {id:?} is stale (not for the current HEAD)"
@@ -214,7 +293,11 @@ fn required_tests(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> ConstraintRes
             EvidenceState::SelfReported => {
                 problems.push(format!("test evidence {id:?} is self-reported"))
             }
-            _ => {}
+            _ => {
+                if r != EvidenceResult::Pass {
+                    problems.push(format!("test evidence {id:?} has result {r:?}"));
+                }
+            }
         }
     }
     if tests.is_empty() {
@@ -224,7 +307,7 @@ fn required_tests(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> ConstraintRes
         rule,
         ConstraintStatus::Unknown,
         format!(
-            "{} of {min} required verified test result(s) available at HEAD",
+            "{} of {min} required verified passing test result(s) available at HEAD",
             good.len()
         ),
         good,
@@ -349,6 +432,25 @@ fn evidence_authenticity(ctx: &EvalContext<'_>, rule: &ConstraintRule) -> Constr
             continue;
         }
         for id in ids {
+            let evidence_result = ctx
+                .evidence
+                .get(&id)
+                .map(|e| e.effective_result())
+                .unwrap_or(crate::evidence::EvidenceResult::Unknown);
+            if evidence_result == crate::evidence::EvidenceResult::Fail {
+                invalid.push(format!(
+                    "event {:?} used evidence {id:?}, which reports FAIL",
+                    event.event_id
+                ));
+                continue;
+            }
+            if evidence_result == crate::evidence::EvidenceResult::Unknown {
+                unverified.push(format!(
+                    "event {:?} used evidence {id:?} with an UNKNOWN outcome",
+                    event.event_id
+                ));
+                continue;
+            }
             match ctx.evidence_state(&id) {
                 EvidenceState::Invalid | EvidenceState::Conflicting => {
                     invalid.push(format!("event {:?} used evidence {id:?}", event.event_id))

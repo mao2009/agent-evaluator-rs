@@ -71,6 +71,7 @@ fn runtime_evidence() -> Evidence {
         "kind": "runtime_result",
         "observed": true,
         "state": "verified",
+        "result": "pass",
         "summary": "declared by the payload"
     }))
     .unwrap()

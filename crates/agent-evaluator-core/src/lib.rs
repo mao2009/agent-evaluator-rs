@@ -37,6 +37,7 @@
 pub mod analyzer;
 pub mod constraint;
 pub mod context;
+pub mod digest;
 pub mod engine;
 pub mod error;
 pub mod evaluation;

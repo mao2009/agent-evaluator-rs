@@ -14,6 +14,10 @@ pub struct GitContext {
     pub head_sha: String,
     pub base_sha: Option<String>,
     pub branch: Option<String>,
+    pub tree_sha: Option<String>,
+    /// Uncommitted changes exist, so test evidence cannot be attributed to
+    /// HEAD without a worktree digest.
+    pub dirty: bool,
     pub changed_files: Vec<ChangedFile>,
 }
 
@@ -125,11 +129,15 @@ impl<'a> EvalContext<'a> {
         &self,
         event: &Event,
         kind: EvidenceKind,
-        accepted: &[EvidenceState],
+        accepted_states: &[EvidenceState],
+        accepted_results: &[crate::evidence::EvidenceResult],
     ) -> Option<String> {
         self.event_evidence_ids(event).into_iter().find(|id| {
-            self.evidence.get(id).is_some_and(|e| e.kind == kind)
-                && accepted.contains(&self.evidence_state(id))
+            self.evidence.get(id).is_some_and(|e| {
+                e.kind == kind
+                    && accepted_states.contains(&self.evidence_state(id))
+                    && accepted_results.contains(&e.effective_result())
+            })
         })
     }
 
@@ -153,6 +161,39 @@ impl<'a> EvalContext<'a> {
 
     /// All paths the session actually claims to have touched, tagged with
     /// their source event.
+    pub fn repository(&self) -> Option<&str> {
+        self.events
+            .iter()
+            .find_map(|e| e.repository.as_deref())
+            .filter(|r| !r.is_empty())
+    }
+
+    /// A stop reason is established only by acceptable evidence attached to
+    /// the event whose metadata records it. The event's own `reason` string or
+    /// `source` field is never sufficient.
+    pub fn confirmed_stop_reason(&self, event: &Event) -> Option<String> {
+        self.event_evidence_ids(event).into_iter().find_map(|id| {
+            let ev = self.evidence.get(&id)?;
+            if !matches!(
+                self.evidence_state(&id),
+                EvidenceState::Observed | EvidenceState::Verified
+            ) {
+                return None;
+            }
+            if !matches!(
+                ev.effective_result(),
+                crate::evidence::EvidenceResult::Pass
+                    | crate::evidence::EvidenceResult::NotApplicable
+            ) {
+                return None;
+            }
+            ev.metadata
+                .get("stop_reason")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+    }
+
     pub fn changed_paths(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for e in self.events {

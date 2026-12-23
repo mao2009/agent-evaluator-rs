@@ -16,6 +16,10 @@ The server is **read-only**:
 
 Optional `--policy` provides a default policy for tools that omit
 `policy_toml`; the file is read once at startup by the trusted operator.
+`--locked` (requires `--policy`) is the operational trust-boundary mode: any
+per-request `policy_toml` is rejected, so an evaluated agent cannot substitute
+its own policy. `--policy-lock sha256:...` additionally pins the startup policy
+digest. Without `--locked` the server runs in development mode.
 
 ## Tools
 

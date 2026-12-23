@@ -9,6 +9,7 @@ All evaluation commands emit the same `Evaluation` document (JSON with
   "mission_id": "fixture-mission",
   "mission_objective": "exercise the evaluator deterministically",
   "session_id": "s1",
+  "session_ids": ["s1"],
   "head_sha": "abc1234",
   "base_sha": null,
   "score": {
@@ -44,14 +45,31 @@ All evaluation commands emit the same `Evaluation` document (JSON with
     "rationale": "mission objective may be considered complete",
     "reasons": ["all required tasks are satisfied and constraints pass"],
     "blocking_task_ids": [],
-    "owner_action_task_ids": []
+    "owner_action_task_ids": [],
+    "retry_recommended": false,
+    "reassignment_recommended": false,
+    "owner_action_required": false,
+    "unresolved_tasks": [],
+    "blocking_constraints": [],
+    "missing_evidence": [],
+    "next_actions": ["none"]
   },
   "recommendations": [],
   "tasks": {"total": 1, "required": 1, "completed": 1, "satisfied": 1,
             "blocked": 0, "runnable": [], "independent_runnable": 0},
   "evidence": {"total": 5, "by_state": {"observed": 5},
-               "by_kind": {"runtime_result": 4, "git_diff": 1}, "problems": []},
+               "by_kind": {"runtime_result": 4, "git_diff": 1},
+               "by_result": {"pass": 5}, "problems": []},
   "confidence": {"level": "MEDIUM", "basis": ["4 required constraint(s)", "..."]},
+  "audit": {
+    "evaluator_version": "agent-evaluator-core 0.1.0",
+    "evaluator_build": "local",
+    "policy_digest": "sha256:...",
+    "input_digest": "sha256:...",
+    "repository": null,
+    "evaluated_head": "abc1234",
+    "evidence_ids": ["git-head"]
+  },
   "warnings": []
 }
 ```
@@ -95,6 +113,21 @@ was exempted.
 recommendations to that task and recomputes the displayed score from them. A
 warning states that hard constraints and termination remain session-wide,
 because safety is not task-local.
+
+## Audit metadata
+
+`audit` records the evaluator version/build, policy digest, input digest,
+repository identity, evaluated HEAD and evidence ids. It contains no wall-clock
+time, so the evaluation stays deterministic; an operator can add timestamps
+outside the evaluation document.
+
+## Runner contract
+
+`termination` also carries `retry_recommended`, `reassignment_recommended`,
+`owner_action_required`, `unresolved_tasks`, `blocking_constraints`,
+`missing_evidence` and `next_actions`. An external Runner can refuse completion
+on `completion_allowed = false`; the evaluator itself never stops or reassigns
+an agent.
 
 ## Determinism
 

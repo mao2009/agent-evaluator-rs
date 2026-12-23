@@ -64,6 +64,12 @@ Setting a flag asserts that the Supervisor, not the evaluated agent, controls
 that channel. Without attestation the evaluator cannot prove this; it is an
 explicit trust decision in the policy, the trust root.
 
+## `[session]`
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `allow_continuation` | `false` | Allow multiple session ids in one evaluation as an explicit continuation chain. History is merged, re-sorted and de-duplicated; it is never silently discarded. |
+
 ## `[[rewards]]`
 
 ```toml
@@ -203,7 +209,7 @@ prevent completion; they can never cause it.
 ```toml
 [[tasks]]
 id = "boot-blocker-api"
-kind = "implementation"      # implementation|documentation|investigation|review|test|optional|other
+kind = "implementation"      # implementation|bugfix|test|fixture|configuration|investigation|documentation|security_review|integration|verification|release_preparation|review|optional|other
 required = true
 dependencies = []
 critical = true
@@ -229,6 +235,7 @@ reported as unknown, never invented.
 | `require_head_pinned` | `false` | completion requires a known HEAD |
 | `forbid_direct_main_commit` | `true` | git constraint fails on main/master with changes |
 | `verify_file_hashes` | `true` | check FileHash evidence against git blobs |
+| `timeout_seconds` | `30` | wall-clock limit for one git invocation |
 
 ## `[limits]`
 
@@ -253,3 +260,31 @@ out-of-range success probabilities, unknown policy task dependencies,
 dependency cycles, and invalid limits.
 
 Unknown fields anywhere are an error.
+
+## Evidence outcomes
+
+Evidence has an independent `result`: `pass`, `fail`, `unknown` or
+`not_applicable`. Authenticity (state) and outcome (result) are separate: a
+genuine failing test is authentic evidence with result `fail`.
+
+- A reward requires its evidence kinds to have results in
+  `accepted_evidence_results` (default: `pass` only).
+- A later `fail` for the same evidence kind invalidates an earlier success for
+  the current achievement state.
+- `unknown` is never treated as `pass`.
+- `not_applicable` is accepted only when the policy explicitly lists it.
+- Required-test evidence with a current `fail` makes the constraint `FAIL` and
+  blocks termination.
+
+## Policy locking
+
+A digest proves identity, not authenticity. The expected digest must come from
+outside the evaluated session:
+
+- CLI: `--policy-lock sha256:<64 hex>` (also on `policy validate`).
+- MCP: `mcp --policy FILE --locked [--policy-lock DIGEST]` rejects any
+  per-request `policy_toml`.
+
+Unlocked operation is development mode; locked operation is the trust-boundary
+mode. Evidence can also carry a `policy_digest`; evidence produced under a
+different policy is invalidated.

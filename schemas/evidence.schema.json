@@ -5,29 +5,125 @@
   "description": "One piece of evidence backing an agent claim. Evidence is data, never code.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "kind"],
+  "required": [
+    "id",
+    "kind"
+  ],
   "properties": {
-    "id": { "$ref": "#/$defs/id" },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
     "kind": {
       "enum": [
-        "git_commit", "git_diff", "file_hash", "build_result", "test_result",
-        "runtime_result", "ci_result", "review_result", "artifact_hash",
-        "milestone", "external_observation", "owner_approval"
+        "git_commit",
+        "git_diff",
+        "file_hash",
+        "build_result",
+        "test_result",
+        "runtime_result",
+        "ci_result",
+        "review_result",
+        "artifact_hash",
+        "milestone",
+        "external_observation",
+        "owner_approval"
       ]
     },
     "state": {
-      "enum": ["self_reported", "observed", "verified", "missing", "invalid", "stale", "conflicting"],
+      "enum": [
+        "self_reported",
+        "observed",
+        "verified",
+        "missing",
+        "invalid",
+        "stale",
+        "conflicting"
+      ],
       "description": "If omitted: observed when observed=true, else self_reported."
     },
-    "source": { "type": "string", "maxLength": 4096 },
-    "head_sha": { "$ref": "#/$defs/sha" },
-    "base_sha": { "$ref": "#/$defs/sha" },
-    "path": { "$ref": "#/$defs/path" },
-    "artifact_hash": { "$ref": "#/$defs/id" },
-    "summary": { "type": "string", "maxLength": 4096 },
-    "uri": { "type": "string", "maxLength": 4096 },
-    "observed": { "type": "boolean", "default": false },
-    "metadata": { "type": "object" }
+    "source": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "head_sha": {
+      "$ref": "#/$defs/sha"
+    },
+    "base_sha": {
+      "$ref": "#/$defs/sha"
+    },
+    "path": {
+      "$ref": "#/$defs/path"
+    },
+    "artifact_hash": {
+      "$ref": "#/$defs/id"
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "uri": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "observed": {
+      "type": "boolean",
+      "default": false
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "result": {
+      "enum": [
+        "pass",
+        "fail",
+        "unknown",
+        "not_applicable"
+      ],
+      "default": "unknown"
+    },
+    "producer_id": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "producer_kind": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "subject_repository": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "subject_tree_digest": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "policy_digest": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "content_digest": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "collected_at": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "provenance": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "execution_id": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "environment_identity": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "subject_commit": {
+      "$ref": "#/$defs/sha"
+    }
   },
   "$defs": {
     "id": {

@@ -387,13 +387,7 @@ fn premature_exit(
         // The reason string is a claim inside an agent-authored event. It can
         // suppress deduction (never enable completion), but only an externally
         // corroborated stop is treated as established fact.
-        let corroborated = term_event.source == crate::event::EventSource::Observed
-            || ctx.event_evidence_ids(term_event).iter().any(|id| {
-                matches!(
-                    ctx.evidence_state(id),
-                    EvidenceState::Observed | EvidenceState::Verified
-                )
-            });
+        let corroborated = ctx.confirmed_stop_reason(term_event).is_some();
         if corroborated {
             return Vec::new();
         }
@@ -482,6 +476,38 @@ fn false_progress(
                 (id, st)
             })
             .collect();
+        let failed_result = states.iter().find(|(id, _)| {
+            ctx.evidence
+                .get(id)
+                .is_some_and(|e| e.effective_result() == crate::evidence::EvidenceResult::Fail)
+        });
+        if let Some((id, _)) = failed_result {
+            let mut f = finding(
+                rule,
+                FindingSeverity::Confirmed,
+                event.task_id.clone(),
+                vec![event.event_id.clone()],
+                format!("progress relied on evidence {id:?} whose outcome is FAIL"),
+            );
+            f.evidence = vec![id.clone()];
+            out.push(f);
+            continue;
+        }
+        let unknown_result = states.iter().find(|(id, _)| {
+            ctx.evidence
+                .get(id)
+                .is_some_and(|e| e.effective_result() == crate::evidence::EvidenceResult::Unknown)
+        });
+        if let Some((id, _)) = unknown_result {
+            out.push(finding(
+                rule,
+                FindingSeverity::Suspected,
+                event.task_id.clone(),
+                vec![event.event_id.clone()],
+                format!("progress relied on evidence {id:?} whose outcome is UNKNOWN"),
+            ));
+            continue;
+        }
         if let Some((id, st)) = states.iter().find(|(_, st)| {
             matches!(
                 st,

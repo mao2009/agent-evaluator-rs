@@ -69,6 +69,22 @@ of the initial release: the evaluator recommends and gates, it does not force
 agents to stop or reassign them. A Supervisor consumes `termination` and
 `recommendations` and performs any action.
 
+## Policy locking
+
+`--policy-lock sha256:<64 hex>` on CLI evaluation (and `policy validate`) makes
+the run fail with exit 3 if the policy differs. For MCP, start with
+`mcp --policy FILE --locked --policy-lock DIGEST`; request-supplied policies are
+then rejected. The expected digest must come from the Owner/Supervisor, not from
+the evaluated session.
+
+## Session continuation
+
+`--history FILE` (repeatable) prepends earlier events. Sessions may be mixed
+only when the policy sets `[session] allow_continuation = true`; the evaluation
+then reports all `session_ids`. Identical duplicate events are ignored with a
+warning, conflicting duplicates are fatal, and old penalties/tasks remain in
+force.
+
 ## Trust and security
 
 Agent-generated events, logs, diffs and external reports are untrusted data,

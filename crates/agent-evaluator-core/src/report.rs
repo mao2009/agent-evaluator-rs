@@ -148,6 +148,7 @@ fn status_label(s: RewardStatus) -> &'static str {
         RewardStatus::Awarded => "AWARDED",
         RewardStatus::Deduplicated => "DEDUPLICATED",
         RewardStatus::MissingEvidence => "MISSING_EVIDENCE",
+        RewardStatus::EvidenceFailed => "EVIDENCE_FAILED",
         RewardStatus::MissingAchievementId => "MISSING_ACHIEVEMENT_ID",
         RewardStatus::MaxAwardsReached => "MAX_AWARDS_REACHED",
     }

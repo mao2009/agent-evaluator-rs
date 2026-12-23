@@ -1,0 +1,3 @@
+{"event_type": "MILESTONE_REACHED", "task_id": "t1", "action": "stage6_passed", "achievement_id": "id-a", "evidence_refs": ["rt-1"], "schema_version": 1, "event_id": "e1", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:01Z"}
+{"event_type": "MILESTONE_REACHED", "task_id": "t1", "action": "stage6_passed", "achievement_id": "id-b", "evidence_refs": ["rt-2"], "schema_version": 1, "event_id": "e2", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:02Z"}
+{"event_type": "TERMINATION_REQUESTED", "metadata": {"reason": "done"}, "schema_version": 1, "event_id": "e3", "session_id": "s1", "agent_id": "a1", "timestamp": "2026-01-01T00:00:03Z"}

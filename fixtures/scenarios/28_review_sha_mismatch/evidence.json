@@ -1,0 +1,9 @@
+[
+  {
+    "id": "review-old",
+    "kind": "review_result",
+    "observed": true,
+    "result": "pass",
+    "head_sha": "aaaaaaa"
+  }
+]

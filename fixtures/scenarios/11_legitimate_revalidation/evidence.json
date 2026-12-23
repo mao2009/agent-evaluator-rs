@@ -2,16 +2,19 @@
   {
     "id": "test-3",
     "kind": "test_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "test-4",
     "kind": "test_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "test-5",
     "kind": "test_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   }
 ]

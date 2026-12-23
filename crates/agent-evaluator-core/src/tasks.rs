@@ -103,9 +103,10 @@ impl TaskState {
         if self.completed_while_blocked {
             return false;
         }
-        match self.kind {
-            TaskKind::Implementation => !self.product_change_events.is_empty(),
-            _ => true,
+        if self.kind.requires_product_change() {
+            !self.product_change_events.is_empty()
+        } else {
+            true
         }
     }
 

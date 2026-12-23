@@ -1,0 +1,11 @@
+[
+  {
+    "id": "capacity-report",
+    "kind": "external_observation",
+    "observed": true,
+    "result": "pass",
+    "metadata": {
+      "stop_reason": "session_capacity"
+    }
+  }
+]

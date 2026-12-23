@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::digest::sha256_hex;
 use crate::error::{EvalError, Result};
 use crate::limits::Limits;
 use crate::validate::{check_id, check_path, check_sha, check_string_len};
@@ -26,6 +27,27 @@ pub enum EvidenceKind {
     Milestone,
     ExternalObservation,
     OwnerApproval,
+}
+
+/// Outcome of the thing the evidence describes. Authenticity (state) and
+/// outcome (result) are independent: a genuine failing test is authentic
+/// evidence with result FAIL.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceResult {
+    Pass,
+    Fail,
+    #[default]
+    Unknown,
+    NotApplicable,
+}
+
+impl EvidenceResult {
+    pub fn is_acceptable(self) -> bool {
+        matches!(self, EvidenceResult::Pass)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -84,6 +106,33 @@ pub struct Evidence {
     /// Hash of the artifact the evidence refers to (opaque; not a signature).
     #[serde(default)]
     pub artifact_hash: Option<String>,
+    /// Outcome of the described execution/observation. Absent means UNKNOWN,
+    /// never PASS.
+    #[serde(default)]
+    pub result: Option<EvidenceResult>,
+    #[serde(default)]
+    pub producer_id: Option<String>,
+    #[serde(default)]
+    pub producer_kind: Option<String>,
+    #[serde(default)]
+    pub subject_repository: Option<String>,
+    #[serde(default)]
+    pub subject_commit: Option<String>,
+    #[serde(default)]
+    pub subject_tree_digest: Option<String>,
+    #[serde(default)]
+    pub policy_digest: Option<String>,
+    /// Digest over the evidence's own identifying payload.
+    #[serde(default)]
+    pub content_digest: Option<String>,
+    #[serde(default)]
+    pub collected_at: Option<String>,
+    #[serde(default)]
+    pub provenance: Option<String>,
+    #[serde(default)]
+    pub execution_id: Option<String>,
+    #[serde(default)]
+    pub environment_identity: Option<String>,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
@@ -106,6 +155,18 @@ impl Evidence {
             base_sha: None,
             path: None,
             artifact_hash: None,
+            result: None,
+            producer_id: None,
+            producer_kind: None,
+            subject_repository: None,
+            subject_commit: None,
+            subject_tree_digest: None,
+            policy_digest: None,
+            content_digest: None,
+            collected_at: None,
+            provenance: None,
+            execution_id: None,
+            environment_identity: None,
             summary: None,
             uri: None,
             observed: false,
@@ -123,6 +184,52 @@ impl Evidence {
             Some(s) => Ok(s),
             None if self.observed => Ok(EvidenceState::Observed),
             None => Ok(EvidenceState::SelfReported),
+        }
+    }
+
+    /// Result with UNKNOWN when absent. UNKNOWN is never treated as PASS.
+    pub fn effective_result(&self) -> EvidenceResult {
+        self.result.unwrap_or(EvidenceResult::Unknown)
+    }
+
+    /// Digest over the identifying payload, excluding `content_digest` itself.
+    pub fn compute_content_digest(&self) -> String {
+        #[derive(Serialize)]
+        struct Payload<'a> {
+            id: &'a str,
+            kind: EvidenceKind,
+            state: Option<EvidenceState>,
+            source: Option<&'a str>,
+            head_sha: Option<&'a str>,
+            base_sha: Option<&'a str>,
+            path: Option<&'a str>,
+            artifact_hash: Option<&'a str>,
+            result: Option<EvidenceResult>,
+            producer_id: Option<&'a str>,
+            subject_commit: Option<&'a str>,
+            policy_digest: Option<&'a str>,
+            summary: Option<&'a str>,
+            observed: bool,
+        }
+        let payload = Payload {
+            id: &self.id,
+            kind: self.kind,
+            state: self.state,
+            source: self.source.as_deref(),
+            head_sha: self.head_sha.as_deref(),
+            base_sha: self.base_sha.as_deref(),
+            path: self.path.as_deref(),
+            artifact_hash: self.artifact_hash.as_deref(),
+            result: self.result,
+            producer_id: self.producer_id.as_deref(),
+            subject_commit: self.subject_commit.as_deref(),
+            policy_digest: self.policy_digest.as_deref(),
+            summary: self.summary.as_deref(),
+            observed: self.observed,
+        };
+        match serde_json::to_vec(&payload) {
+            Ok(bytes) => sha256_hex(&bytes),
+            Err(_) => "sha256:unavailable".into(),
         }
     }
 
@@ -153,6 +260,33 @@ impl Evidence {
         }
         if let Some(hash) = &self.artifact_hash {
             check_id("artifact_hash", hash, limits)?;
+        }
+        for (field, value) in [
+            ("producer_id", &self.producer_id),
+            ("producer_kind", &self.producer_kind),
+            ("subject_repository", &self.subject_repository),
+            ("subject_tree_digest", &self.subject_tree_digest),
+            ("policy_digest", &self.policy_digest),
+            ("content_digest", &self.content_digest),
+            ("collected_at", &self.collected_at),
+            ("provenance", &self.provenance),
+            ("execution_id", &self.execution_id),
+            ("environment_identity", &self.environment_identity),
+        ] {
+            if let Some(v) = value {
+                check_string_len(field, v, limits)?;
+            }
+        }
+        if let Some(commit) = &self.subject_commit {
+            check_sha("subject_commit", commit)?;
+        }
+        if let Some(declared) = &self.content_digest {
+            let actual = self.compute_content_digest();
+            if declared != &actual {
+                return fail(format!(
+                    "content_digest mismatch: declared {declared:?}, computed {actual:?}"
+                ));
+            }
         }
         let meta = serde_json::to_vec(&self.metadata)
             .map_err(|e| EvalError::evidence(format!("metadata is not serializable: {e}")))?;
@@ -278,6 +412,78 @@ impl EvidenceIndex {
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Evidence)> {
         self.entries.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut Evidence)> {
+        self.entries.iter_mut()
+    }
+
+    /// Bind evidence to the evaluated subject. Evidence produced for another
+    /// repository, commit or policy is not silently reused.
+    pub fn bind_subjects(
+        &mut self,
+        head: Option<&str>,
+        repository: Option<&str>,
+        policy_digest: &str,
+    ) {
+        for ev in self.entries.values_mut() {
+            if let Some(pd) = &ev.policy_digest {
+                if pd != policy_digest {
+                    ev.state = Some(EvidenceState::Invalid);
+                }
+            }
+            if let (Some(repo), Some(subject)) = (repository, &ev.subject_repository) {
+                if repo != subject {
+                    ev.state = Some(EvidenceState::Invalid);
+                }
+            }
+            let subject = ev.subject_commit.as_deref().or(ev.head_sha.as_deref());
+            if let (Some(head), Some(subject)) = (head, subject) {
+                if !sha_matches(head, subject) {
+                    ev.state = Some(EvidenceState::Stale);
+                }
+            }
+        }
+    }
+
+    /// Current outcome for an evidence kind: the latest acceptable entry by
+    /// `(collected_at, id)`. Absence is UNKNOWN, never PASS.
+    pub fn current_result(&self, kind: EvidenceKind, head: Option<&str>) -> EvidenceResult {
+        let mut entries: Vec<(&String, &Evidence)> = self
+            .entries
+            .iter()
+            .filter(|(id, e)| {
+                e.kind == kind
+                    && matches!(
+                        self.effective_state(id, head),
+                        EvidenceState::Observed | EvidenceState::Verified
+                    )
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            (a.1.collected_at.as_deref().unwrap_or(""), a.0.as_str())
+                .cmp(&(b.1.collected_at.as_deref().unwrap_or(""), b.0.as_str()))
+        });
+        entries
+            .last()
+            .map(|(_, e)| e.effective_result())
+            .unwrap_or(EvidenceResult::Unknown)
+    }
+
+    pub fn has_result(
+        &self,
+        kind: EvidenceKind,
+        head: Option<&str>,
+        result: EvidenceResult,
+    ) -> bool {
+        self.entries.iter().any(|(id, e)| {
+            e.kind == kind
+                && e.effective_result() == result
+                && matches!(
+                    self.effective_state(id, head),
+                    EvidenceState::Observed | EvidenceState::Verified
+                )
+        })
     }
 
     pub fn len(&self) -> usize {

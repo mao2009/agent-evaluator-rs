@@ -83,9 +83,18 @@ pub fn ingest_analyzer_report(
     limits: &Limits,
     trusted: bool,
 ) -> Result<Vec<Evidence>> {
-    let obj = report
-        .as_object()
-        .ok_or_else(|| EvalError::Analyzer("analyzer report must be a JSON object".into()))?;
+    // Real analyzer-rs binaries emit a bare JSON array of findings.
+    let wrapped;
+    let report = match report {
+        Value::Array(_) => {
+            wrapped = serde_json::json!({"tool": "analyzer-rs", "findings": report});
+            &wrapped
+        }
+        other => other,
+    };
+    let obj = report.as_object().ok_or_else(|| {
+        EvalError::Analyzer("analyzer report must be a JSON object or array".into())
+    })?;
 
     let tool = obj
         .get("tool")
@@ -119,6 +128,7 @@ pub fn ingest_analyzer_report(
             if codes.len() < MAX_CODES {
                 let code = item
                     .get("code")
+                    .or_else(|| item.get("rule_id"))
                     .or_else(|| item.get("rule"))
                     .or_else(|| item.get("id"))
                     .and_then(bounded_code);
@@ -201,8 +211,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_object() {
-        let report = serde_json::json!([1, 2, 3]);
+    fn accepts_a_real_analyzer_findings_array() {
+        let report = serde_json::json!([
+            {"rule_id":"AA-RS-008","severity":"warning","message":"incomplete","file":"src/x.rs","line":1}
+        ]);
+        let ev = ingest_analyzer_report(&report, 0, &Limits::default(), true).unwrap();
+        assert_eq!(ev[0].source.as_deref(), Some("analyzer-rs"));
+        assert_eq!(ev[0].metadata["warnings"], Value::from(1u64));
+    }
+
+    #[test]
+    fn rejects_scalars() {
+        let report = serde_json::json!("not a report");
         assert!(ingest_analyzer_report(&report, 0, &Limits::default(), true).is_err());
     }
 

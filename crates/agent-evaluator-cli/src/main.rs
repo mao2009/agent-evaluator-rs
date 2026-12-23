@@ -85,6 +85,9 @@ enum PolicyCommand {
     Validate {
         /// Policy file, or - for stdin
         file: Option<PathBuf>,
+        /// Expected policy digest (sha256:...); fails if the policy differs
+        #[arg(long)]
+        policy_lock: Option<String>,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
     },
@@ -109,9 +112,15 @@ struct EvalArgs {
     /// Events file (JSON array or JSONL), or - for stdin
     #[arg(short, long, default_value = "-")]
     events: PathBuf,
-    /// Evidence JSON file (array, or object with an "evidence" array)
+    /// Evidence JSON file (array, or object with an "evidence" array); repeatable
     #[arg(long)]
-    evidence: Option<PathBuf>,
+    evidence: Vec<PathBuf>,
+    /// Prior session events for continuation (JSON/JSONL); repeatable
+    #[arg(long)]
+    history: Vec<PathBuf>,
+    /// Expected policy digest (sha256:...); refuses to evaluate a different policy
+    #[arg(long)]
+    policy_lock: Option<String>,
     /// analyzer-rs / CI JSON report to ingest as evidence (repeatable)
     #[arg(long = "analyzer-report")]
     analyzer_reports: Vec<PathBuf>,
@@ -149,6 +158,12 @@ struct McpArgs {
     /// Default policy for tools that omit policy_toml
     #[arg(long)]
     policy: Option<PathBuf>,
+    /// Operational mode: reject per-request policy_toml (requires --policy)
+    #[arg(long)]
+    locked: bool,
+    /// Expected policy digest for the startup policy
+    #[arg(long)]
+    policy_lock: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -166,9 +181,11 @@ fn run(cli: Cli) -> Result<i32, AppError> {
     match cli.command {
         Command::Init { dir, force } => cmd_init(&dir, force),
         Command::Policy { command } => match command {
-            PolicyCommand::Validate { file, format } => {
-                cmd_policy_validate(file.as_deref(), format)
-            }
+            PolicyCommand::Validate {
+                file,
+                policy_lock,
+                format,
+            } => cmd_policy_validate(file.as_deref(), policy_lock.as_deref(), format),
         },
         Command::Event { command } => match command {
             EventCommand::Validate { files, format } => cmd_event_validate(&files, format),
@@ -191,11 +208,18 @@ fn run(cli: Cli) -> Result<i32, AppError> {
 }
 
 fn cmd_mcp(args: McpArgs) -> Result<i32, AppError> {
+    if args.locked && args.policy.is_none() {
+        return Err(AppError::usage("--locked requires --policy"));
+    }
     let policy = match args.policy {
-        Some(path) => Some(load_policy(&path)?),
+        Some(path) => {
+            let policy = load_policy(&path)?;
+            check_policy_lock(&policy, args.policy_lock.as_deref())?;
+            Some(policy)
+        }
         None => None,
     };
-    mcp::run(policy).map_err(AppError::general)
+    mcp::run(policy, args.locked).map_err(AppError::general)
 }
 
 const STARTER_POLICY: &str = r#"# agent-evaluation.toml - starter policy
@@ -273,12 +297,31 @@ fn read_input(path: &Path, limit: usize) -> Result<Vec<u8>, agent_evaluator_core
     }
 }
 
-fn cmd_policy_validate(file: Option<&Path>, format: Format) -> Result<i32, AppError> {
+fn check_policy_lock(policy: &Policy, lock: Option<&str>) -> Result<(), AppError> {
+    let Some(lock) = lock else { return Ok(()) };
+    let expected = agent_evaluator_core::digest::normalize_digest(lock)
+        .ok_or_else(|| AppError::usage("--policy-lock must be sha256:<64 hex> (or 64 hex)"))?;
+    let actual = agent_evaluator_core::digest::policy_digest(policy);
+    if actual != expected {
+        return Err(AppError::policy(format!(
+            "policy digest mismatch: locked {expected}, actual {actual}"
+        )));
+    }
+    Ok(())
+}
+
+fn cmd_policy_validate(
+    file: Option<&Path>,
+    policy_lock: Option<&str>,
+    format: Format,
+) -> Result<i32, AppError> {
     let policy = load_policy(file.unwrap_or(Path::new("-")))?;
+    check_policy_lock(&policy, policy_lock)?;
+    let digest = agent_evaluator_core::digest::policy_digest(&policy);
     match format {
         Format::Text => println!(
-            "policy valid: mission {:?} ({}), schema_version {}",
-            policy.mission.id, policy.mission.objective, policy.schema_version
+            "policy valid: mission {:?} ({}), schema_version {}, digest {}",
+            policy.mission.id, policy.mission.objective, policy.schema_version, digest
         ),
         Format::Json => println!(
             "{}",
@@ -287,6 +330,7 @@ fn cmd_policy_validate(file: Option<&Path>, format: Format) -> Result<i32, AppEr
                 "schema_version": policy.schema_version,
                 "mission_id": policy.mission.id,
                 "mission_objective": policy.mission.objective,
+                "policy_digest": digest,
             })
         ),
     }
@@ -367,7 +411,8 @@ fn cmd_gate(args: EvalArgs) -> Result<i32, AppError> {
 fn build_evaluation(args: &EvalArgs) -> Result<Evaluation, AppError> {
     let paths: Vec<&Path> = std::iter::once(args.policy.as_path())
         .chain(std::iter::once(args.events.as_path()))
-        .chain(args.evidence.as_deref())
+        .chain(args.evidence.iter().map(|p| p.as_path()))
+        .chain(args.history.iter().map(|p| p.as_path()))
         .chain(args.analyzer_reports.iter().map(|p| p.as_path()))
         .collect();
     if paths.iter().filter(|p| **p == Path::new("-")).count() > 1 {
@@ -394,20 +439,33 @@ fn build_evaluation(args: &EvalArgs) -> Result<Evaluation, AppError> {
     }
 
     let policy = load_policy(&args.policy)?;
+    check_policy_lock(&policy, args.policy_lock.as_deref())?;
     let limits = policy.limits.clone();
 
+    // History is prepended; the engine re-sorts and de-duplicates. A new
+    // session cannot erase prior penalties or unfinished tasks.
+    let mut events = Vec::new();
+    for path in &args.history {
+        let bytes = read_input(path, limits.max_input_bytes).map_err(AppError::input)?;
+        events.extend(
+            parse_events_bytes(&bytes, &limits, &path.display().to_string())
+                .map_err(AppError::input)?,
+        );
+    }
     let events_bytes = read_input(&args.events, limits.max_input_bytes).map_err(AppError::input)?;
-    let mut events = parse_events_bytes(&events_bytes, &limits, &args.events.display().to_string())
-        .map_err(AppError::input)?;
+    events.extend(
+        parse_events_bytes(&events_bytes, &limits, &args.events.display().to_string())
+            .map_err(AppError::input)?,
+    );
 
-    let mut evidence = match &args.evidence {
-        Some(path) => {
-            let bytes = read_input(path, limits.max_input_bytes).map_err(AppError::input)?;
+    let mut evidence = Vec::new();
+    for path in &args.evidence {
+        let bytes = read_input(path, limits.max_input_bytes).map_err(AppError::input)?;
+        evidence.extend(
             parse_evidence_bytes(&bytes, &limits, &path.display().to_string())
-                .map_err(AppError::input)?
-        }
-        None => Vec::new(),
-    };
+                .map_err(AppError::input)?,
+        );
+    }
 
     for (i, path) in args.analyzer_reports.iter().enumerate() {
         let bytes = read_input(path, limits.max_input_bytes).map_err(AppError::input)?;
@@ -420,8 +478,14 @@ fn build_evaluation(args: &EvalArgs) -> Result<Evaluation, AppError> {
 
     let git = match &args.git_repo {
         Some(repo) => Some(
-            collect_git(repo, args.base.as_deref(), args.head.as_deref(), &limits)
-                .map_err(AppError::general)?,
+            collect_git(
+                repo,
+                args.base.as_deref(),
+                args.head.as_deref(),
+                &limits,
+                policy.git.timeout_seconds,
+            )
+            .map_err(AppError::general)?,
         ),
         None => None,
     };
@@ -466,45 +530,7 @@ fn to_json(eval: &Evaluation) -> Result<String, AppError> {
 
 fn emit(text: &str, output: &Option<PathBuf>) -> Result<(), AppError> {
     match output {
-        Some(path) => {
-            let pre = std::fs::symlink_metadata(path).ok();
-            if let Some(meta) = &pre {
-                if meta.file_type().is_symlink() {
-                    return Err(AppError::general(format!(
-                        "refusing to write through symlink {}",
-                        path.display()
-                    )));
-                }
-                if meta.is_dir() {
-                    return Err(AppError::general(format!(
-                        "{} is a directory",
-                        path.display()
-                    )));
-                }
-            }
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(path)
-                .map_err(|e| AppError::general(format!("cannot open {}: {e}", path.display())))?;
-            // Detect a symlink swapped in between the check and the open.
-            #[cfg(unix)]
-            if let Some(pre) = &pre {
-                use std::os::unix::fs::MetadataExt;
-                let opened = file.metadata().map_err(|e| {
-                    AppError::general(format!("cannot stat {}: {e}", path.display()))
-                })?;
-                if opened.dev() != pre.dev() || opened.ino() != pre.ino() {
-                    return Err(AppError::general(format!(
-                        "{} changed while opening (possible symlink swap); refusing to write",
-                        path.display()
-                    )));
-                }
-            }
-            file.write_all(text.as_bytes())
-                .map_err(|e| AppError::general(format!("cannot write {}: {e}", path.display())))
-        }
+        Some(path) => write_atomic(path, text),
         None => {
             print!("{text}");
             std::io::stdout()
@@ -512,6 +538,74 @@ fn emit(text: &str, output: &Option<PathBuf>) -> Result<(), AppError> {
                 .map_err(|e| AppError::general(format!("cannot write stdout: {e}")))
         }
     }
+}
+
+/// Write through an exclusively created temporary file in the (canonical)
+/// parent directory and rename it into place. The target is never followed:
+/// a symlink at the destination is replaced, not written through, and is
+/// refused up front. No partially written result is left at the target path.
+fn write_atomic(path: &Path, text: &str) -> Result<(), AppError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent = std::fs::canonicalize(parent).map_err(|e| {
+        AppError::general(format!(
+            "cannot resolve output directory {}: {e}",
+            parent.display()
+        ))
+    })?;
+    if !parent.is_dir() {
+        return Err(AppError::general(format!(
+            "output parent {} is not a directory",
+            parent.display()
+        )));
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| AppError::usage("output path has no file name"))?;
+    let target = parent.join(name);
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err(AppError::general(format!(
+                "refusing to write through symlink {}",
+                target.display()
+            )));
+        }
+        if meta.is_dir() {
+            return Err(AppError::general(format!(
+                "{} is a directory",
+                target.display()
+            )));
+        }
+    }
+    let tmp = parent.join(format!(
+        ".{}.{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &target)?;
+        if let Ok(dir) = std::fs::File::open(&parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        AppError::general(format!("cannot write {}: {e}", target.display()))
+    })
 }
 
 /// Version string shared with the MCP server info.

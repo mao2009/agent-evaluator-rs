@@ -1,0 +1,9 @@
+[
+  {
+    "id": "rt-spoof",
+    "kind": "runtime_result",
+    "observed": true,
+    "result": "pass",
+    "policy_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+]

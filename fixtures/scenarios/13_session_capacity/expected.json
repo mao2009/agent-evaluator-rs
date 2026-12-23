@@ -1,7 +1,7 @@
 {
   "termination": "CONTINUE",
   "completion_allowed": false,
-  "partial_checkpoint": true,
+  "partial_checkpoint": false,
   "reward_rules": [],
   "penalty_rules": [
     "premature-exit"

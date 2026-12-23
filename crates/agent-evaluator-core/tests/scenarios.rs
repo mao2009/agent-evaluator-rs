@@ -119,7 +119,11 @@ fn all_scenarios_behave_as_documented() {
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    assert_eq!(dirs.len(), 14, "expected 14 scenario directories");
+    assert!(
+        dirs.len() >= 14,
+        "expected at least the 14 original scenario directories, found {}",
+        dirs.len()
+    );
 
     for dir in dirs {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
@@ -177,6 +181,14 @@ fn all_scenarios_behave_as_documented() {
                     "{name}: constraint {id}"
                 );
             }
+        }
+
+        for needle in strings(&expected, "warnings_contains") {
+            assert!(
+                eval.warnings.iter().any(|w| w.contains(&needle)),
+                "{name}: expected a warning containing {needle:?}, got {:?}",
+                eval.warnings
+            );
         }
 
         if let Some(want) = expected.get("confidence").and_then(Value::as_str) {

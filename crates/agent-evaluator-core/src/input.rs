@@ -18,7 +18,14 @@ pub fn read_file_limited(path: &Path, limit: usize) -> Result<Vec<u8>> {
             path: path.to_path_buf(),
         });
     }
-    let file = std::fs::File::open(path).map_err(|e| EvalError::io(path, e))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|e| EvalError::io(path, e))?;
     // Re-check the opened handle, not just the path: a symlink swapped in
     // between the check and the open is detected by inode mismatch.
     #[cfg(unix)]

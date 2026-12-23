@@ -83,6 +83,15 @@ action = "cargo test"
 results = ["success"]
 required_evidence = ["test_result"]
 
+[[rewards]]
+id = "generic-milestone"
+amount = 25
+event_types = ["MILESTONE_REACHED"]
+action_prefix = "generic_"
+required_evidence = ["runtime_result"]
+achievement = "event"
+max_awards_per_task = 1
+
 [[penalties]]
 id = "task-avoidance"
 kind = "task_avoidance"

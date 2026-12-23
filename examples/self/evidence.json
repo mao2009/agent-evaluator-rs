@@ -5,20 +5,23 @@
     "observed": true,
     "state": "verified",
     "source": "cargo test (local run)",
-    "summary": "45 workspace tests passed"
+    "summary": "45 workspace tests passed",
+    "result": "pass"
   },
   {
     "id": "build-report",
     "kind": "build_result",
     "observed": true,
     "source": "cargo build --release",
-    "summary": "release build succeeded"
+    "summary": "release build succeeded",
+    "result": "pass"
   },
   {
     "id": "review-report",
     "kind": "review_result",
     "observed": true,
     "source": "oracle subagent review",
-    "summary": "independent re-review: READY, 0 merge blockers"
+    "summary": "independent re-review: READY, 0 merge blockers",
+    "result": "pass"
   }
 ]

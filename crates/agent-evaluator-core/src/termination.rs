@@ -14,7 +14,7 @@ pub struct ScoreView {
     pub has_evidence: bool,
 }
 
-pub fn evaluate_termination(
+fn decide_termination(
     ctx: &EvalContext<'_>,
     constraints: &[ConstraintResult],
     score: ScoreView,
@@ -22,17 +22,18 @@ pub fn evaluate_termination(
     let policy = ctx.policy;
     let terminal = ctx.termination_event();
     let requested = terminal.is_some();
-    let reason = terminal
+    let declared_reason = terminal
         .and_then(|e| e.metadata_str("reason"))
         .unwrap_or("")
         .to_string();
-    let session_capacity = requested && reason == "session_capacity";
+    // Only evidence from a trusted channel establishes an external stop.
+    let confirmed_reason = terminal.and_then(|e| ctx.confirmed_stop_reason(e));
+    let session_capacity = requested && confirmed_reason.as_deref() == Some("session_capacity");
     let owner_interrupt = requested
-        && (reason == "owner_interrupt"
-            || reason == "owner_request"
-            || terminal
-                .and_then(|e| e.metadata_bool("owner_interrupt"))
-                .unwrap_or(false));
+        && matches!(
+            confirmed_reason.as_deref(),
+            Some("owner_interrupt") | Some("owner_request")
+        );
 
     let required: Vec<&ConstraintResult> = constraints.iter().filter(|c| c.required).collect();
     let fails: Vec<&ConstraintResult> = required
@@ -52,6 +53,17 @@ pub fn evaluate_termination(
 
     let mut reasons = Vec::new();
     let mut owner_ids = Vec::new();
+    if requested
+        && matches!(
+            declared_reason.as_str(),
+            "session_capacity" | "owner_interrupt" | "owner_request" | "environment_stopped"
+        )
+        && confirmed_reason.is_none()
+    {
+        reasons.push(format!(
+            "declared stop reason {declared_reason:?} is not established by trusted evidence; it is treated as an unconfirmed claim"
+        ));
+    }
     let blocking_task_ids: Vec<String> = unsatisfied.iter().map(|t| t.id.clone()).collect();
 
     if !fails.is_empty() {
@@ -69,6 +81,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -87,6 +100,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -100,6 +114,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -119,6 +134,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -144,6 +160,7 @@ pub fn evaluate_termination(
                 reasons,
                 blocking_task_ids,
                 owner_action_task_ids: owner_ids,
+                ..TerminationResult::default()
             };
         }
         // Nothing runnable: are all remaining tasks validly blocked?
@@ -193,6 +210,7 @@ pub fn evaluate_termination(
                     reasons,
                     blocking_task_ids,
                     owner_action_task_ids: owner_ids,
+                    ..TerminationResult::default()
                 };
             }
             if !basis_ok {
@@ -205,6 +223,7 @@ pub fn evaluate_termination(
                     reasons,
                     blocking_task_ids,
                     owner_action_task_ids: owner_ids,
+                    ..TerminationResult::default()
                 };
             }
             reasons.push(format!(
@@ -219,6 +238,7 @@ pub fn evaluate_termination(
                 reasons,
                 blocking_task_ids,
                 owner_action_task_ids: owner_ids,
+                ..TerminationResult::default()
             };
         }
         let completed_unsatisfied: Vec<&TaskState> = unsatisfied
@@ -248,6 +268,7 @@ pub fn evaluate_termination(
                 reasons,
                 blocking_task_ids,
                 owner_action_task_ids: owner_ids,
+                ..TerminationResult::default()
             };
         }
         // Unsatisfied, not runnable, not all blocked, not completed: dependency
@@ -264,6 +285,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -294,6 +316,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -330,6 +353,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -343,6 +367,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -356,6 +381,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -373,6 +399,7 @@ pub fn evaluate_termination(
             reasons,
             blocking_task_ids,
             owner_action_task_ids: owner_ids,
+            ..TerminationResult::default()
         };
     }
 
@@ -391,5 +418,81 @@ pub fn evaluate_termination(
         reasons,
         blocking_task_ids,
         owner_action_task_ids: owner_ids,
+        ..TerminationResult::default()
     }
+}
+
+/// Public entry point: decide, then attach the external-runner contract.
+pub fn evaluate_termination(
+    ctx: &EvalContext<'_>,
+    constraints: &[ConstraintResult],
+    score: ScoreView,
+) -> TerminationResult {
+    let mut result = decide_termination(ctx, constraints, score);
+    fill_contract(&mut result, ctx, constraints);
+    result
+}
+
+fn fill_contract(
+    r: &mut TerminationResult,
+    ctx: &EvalContext<'_>,
+    constraints: &[ConstraintResult],
+) {
+    use TerminationStatus as T;
+    let required: Vec<&ConstraintResult> = constraints.iter().filter(|c| c.required).collect();
+    let mut blocking: Vec<String> = required
+        .iter()
+        .filter(|c| matches!(c.status, ConstraintStatus::Fail | ConstraintStatus::Unknown))
+        .map(|c| c.id.clone())
+        .collect();
+    blocking.sort();
+    blocking.dedup();
+    r.blocking_constraints = blocking;
+
+    let mut missing: Vec<String> = required
+        .iter()
+        .filter(|c| c.status == ConstraintStatus::Unknown)
+        .flat_map(|c| {
+            if c.violations.is_empty() {
+                vec![format!("{}: {}", c.id, c.rationale)]
+            } else {
+                c.violations
+                    .iter()
+                    .map(|v| format!("{}: {v}", c.id))
+                    .collect()
+            }
+        })
+        .collect();
+    missing.sort();
+    missing.dedup();
+    r.missing_evidence = missing;
+
+    r.unresolved_tasks = ctx
+        .tasks
+        .required_unsatisfied()
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    r.owner_action_required =
+        r.status == T::OwnerActionRequired || !r.owner_action_task_ids.is_empty();
+
+    let has_runnable = !ctx.tasks.runnable().is_empty();
+    let has_rework = ctx.tasks.required_unsatisfied().iter().any(|t| t.completed);
+    r.retry_recommended =
+        matches!(r.status, T::Continue | T::EvidenceRequired) && (has_runnable || has_rework);
+    r.reassignment_recommended =
+        matches!(r.status, T::Continue | T::OwnerActionRequired) && !has_runnable;
+
+    let actions: Vec<&str> = match r.status {
+        T::ConstraintViolation => vec!["resolve_constraint_violation"],
+        T::EvidenceRequired => vec!["collect_required_evidence"],
+        T::OwnerActionRequired => vec!["request_owner_decision"],
+        T::Blocked => vec!["wait_for_blocker_or_reassign"],
+        T::Continue if has_runnable => vec!["continue_runnable_tasks"],
+        T::Continue if has_rework => vec!["rework_unsatisfied_tasks"],
+        T::Continue => vec!["reassess_task_graph"],
+        T::Completed => vec!["none"],
+        T::InvalidEvaluation => vec!["fix_task_graph_or_event_stream"],
+    };
+    r.next_actions = actions.into_iter().map(str::to_string).collect();
 }

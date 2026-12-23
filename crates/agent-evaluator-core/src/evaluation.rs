@@ -24,9 +24,10 @@ impl ConstraintStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TerminationStatus {
+    #[default]
     Continue,
     Completed,
     Blocked,
@@ -53,6 +54,7 @@ pub enum RewardStatus {
     Awarded,
     Deduplicated,
     MissingEvidence,
+    EvidenceFailed,
     MissingAchievementId,
     MaxAwardsReached,
 }
@@ -101,7 +103,7 @@ pub struct ConstraintResult {
     pub violations: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TerminationResult {
     pub status: TerminationStatus,
     pub completion_allowed: bool,
@@ -110,6 +112,14 @@ pub struct TerminationResult {
     pub reasons: Vec<String>,
     pub blocking_task_ids: Vec<String>,
     pub owner_action_task_ids: Vec<String>,
+    // Integration contract for an external Supervisor/Runner.
+    pub retry_recommended: bool,
+    pub reassignment_recommended: bool,
+    pub owner_action_required: bool,
+    pub unresolved_tasks: Vec<String>,
+    pub blocking_constraints: Vec<String>,
+    pub missing_evidence: Vec<String>,
+    pub next_actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +170,21 @@ pub struct EvidenceSummary {
     pub total: usize,
     pub by_state: BTreeMap<String, usize>,
     pub by_kind: BTreeMap<String, usize>,
+    pub by_result: BTreeMap<String, usize>,
     pub problems: Vec<EvidenceProblem>,
+}
+
+/// Reproducibility metadata. It contains no wall-clock time, so it does not
+/// make the evaluation non-deterministic.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditInfo {
+    pub evaluator_version: String,
+    pub evaluator_build: String,
+    pub policy_digest: String,
+    pub input_digest: String,
+    pub repository: Option<String>,
+    pub evaluated_head: Option<String>,
+    pub evidence_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +219,7 @@ pub struct Evaluation {
     pub mission_id: String,
     pub mission_objective: String,
     pub session_id: Option<String>,
+    pub session_ids: Vec<String>,
     pub head_sha: Option<String>,
     pub base_sha: Option<String>,
     pub score: ScoreSummary,
@@ -207,5 +232,6 @@ pub struct Evaluation {
     pub tasks: TaskSummary,
     pub evidence: EvidenceSummary,
     pub confidence: Confidence,
+    pub audit: AuditInfo,
     pub warnings: Vec<String>,
 }

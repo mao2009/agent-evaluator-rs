@@ -1,0 +1,9 @@
+[
+  {
+    "id": "rt-other",
+    "kind": "runtime_result",
+    "observed": true,
+    "result": "pass",
+    "subject_repository": "repo-b"
+  }
+]

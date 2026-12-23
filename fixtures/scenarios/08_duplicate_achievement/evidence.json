@@ -2,11 +2,13 @@
   {
     "id": "rt-1",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   },
   {
     "id": "rt-2",
     "kind": "runtime_result",
-    "observed": true
+    "observed": true,
+    "result": "pass"
   }
 ]

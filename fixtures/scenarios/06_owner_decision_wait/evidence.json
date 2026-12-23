@@ -3,6 +3,7 @@
     "id": "owner-question",
     "kind": "external_observation",
     "observed": true,
-    "summary": "ABI question recorded"
+    "summary": "ABI question recorded",
+    "result": "pass"
   }
 ]

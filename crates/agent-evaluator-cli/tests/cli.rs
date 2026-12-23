@@ -312,3 +312,213 @@ fn evaluate_rejects_multiple_stdin_inputs() {
     );
     assert_eq!(code(&out), 2);
 }
+
+fn mcp_responses(input: &str, args: &[&str]) -> (std::process::ExitStatus, Vec<Value>, String) {
+    let mut child = Command::new(bin())
+        .arg("mcp")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .ok();
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    let lines = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (
+        out.status,
+        lines,
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+#[test]
+fn policy_lock_refuses_a_different_policy() {
+    let out = run(&[
+        "policy",
+        "validate",
+        common_policy().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(code(&out), 0);
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let digest = v["policy_digest"].as_str().unwrap().to_string();
+    let out = run(&[
+        "policy",
+        "validate",
+        common_policy().to_str().unwrap(),
+        "--policy-lock",
+        &digest,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let wrong = format!("sha256:{}", "0".repeat(64));
+    let out = run(&[
+        "policy",
+        "validate",
+        common_policy().to_str().unwrap(),
+        "--policy-lock",
+        &wrong,
+    ]);
+    assert_eq!(code(&out), 3);
+}
+
+#[test]
+fn cli_and_mcp_produce_the_same_evaluation() {
+    let policy = std::fs::read_to_string(common_policy()).unwrap();
+    let events =
+        std::fs::read_to_string(scenario("01_boot_blocker_fixed", "events.jsonl")).unwrap();
+    let evidence =
+        std::fs::read_to_string(scenario("01_boot_blocker_fixed", "evidence.json")).unwrap();
+    let out = run(&[
+        "evaluate",
+        "--policy",
+        common_policy().to_str().unwrap(),
+        "--events",
+        scenario("01_boot_blocker_fixed", "events.jsonl")
+            .to_str()
+            .unwrap(),
+        "--evidence",
+        scenario("01_boot_blocker_fixed", "evidence.json")
+            .to_str()
+            .unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let cli: Value = serde_json::from_str(&stdout(&out)).unwrap();
+
+    let request = serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"evaluate_session","arguments":{
+            "policy_toml": policy, "events": events, "evidence_json": evidence
+        }}
+    });
+    let (status, lines, stderr) = mcp_responses(&format!("{request}\n"), &[]);
+    assert!(status.success(), "{stderr}");
+    assert_eq!(lines[0]["result"]["isError"], false, "{}", lines[0]);
+    let mcp: Value =
+        serde_json::from_str(lines[0]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(cli, mcp);
+}
+
+#[test]
+fn output_symlink_is_refused_and_target_untouched() {
+    let dir = std::env::temp_dir().join(format!("agent-evaluator-symlink-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("target.txt");
+    std::fs::write(&target, "original").unwrap();
+    let link = dir.join("out.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let out = run(&[
+        "evaluate",
+        "--policy",
+        common_policy().to_str().unwrap(),
+        "--events",
+        scenario("01_boot_blocker_fixed", "events.jsonl")
+            .to_str()
+            .unwrap(),
+        "--evidence",
+        scenario("01_boot_blocker_fixed", "evidence.json")
+            .to_str()
+            .unwrap(),
+        "--output",
+        link.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&out), 1);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn gate_exposes_the_runner_contract() {
+    let out = run_args(&{
+        let mut a = scenario_args("gate", "05_premature_exit");
+        a.push("--format".into());
+        a.push("json".into());
+        a
+    });
+    assert_eq!(code(&out), 9);
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let t = &v["termination"];
+    assert_eq!(t["status"], "CONTINUE");
+    assert_eq!(t["completion_allowed"], false);
+    assert_eq!(t["retry_recommended"], true);
+    assert!(t["unresolved_tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "t2"));
+    assert!(t["next_actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "continue_runnable_tasks"));
+    assert_eq!(t["owner_action_required"], false);
+}
+
+#[test]
+fn mcp_rejects_malformed_requests_and_survives() {
+    let init = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"ping"});
+    let input = format!("not json\n{init}\n");
+    let (status, lines, _) = mcp_responses(&input, &[]);
+    assert!(status.success());
+    assert_eq!(lines[0]["error"]["code"], -32700);
+    assert_eq!(lines[1]["result"], serde_json::json!({}));
+}
+
+#[test]
+fn mcp_rejects_an_oversized_line() {
+    let mut child = Command::new(bin())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut huge = String::with_capacity(17 * 1024 * 1024);
+    huge.push('{');
+    huge.push_str(&"a".repeat(17 * 1024 * 1024));
+    huge.push('}');
+    let _ = child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(format!("{huge}\n").as_bytes());
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("size limit"));
+}
+
+#[test]
+fn mcp_locked_mode_rejects_request_policy() {
+    let policy = common_policy().to_string_lossy().to_string();
+    let override_req = serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"validate_policy","arguments":{"policy_toml":"schema_version = 1\n[mission]\nid = \"x\"\nobjective = \"o\"\n"}}
+    });
+    let default_req = serde_json::json!({
+        "jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"validate_policy","arguments":{}}
+    });
+    let input = format!("{override_req}\n{default_req}\n");
+    let (status, lines, stderr) = mcp_responses(&input, &["--policy", &policy, "--locked"]);
+    assert!(status.success(), "{stderr}");
+    assert_eq!(lines[0]["result"]["isError"], true);
+    assert_eq!(lines[1]["result"]["isError"], false);
+}

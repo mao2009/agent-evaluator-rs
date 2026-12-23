@@ -54,7 +54,7 @@ line, blank lines ignored). All events in one evaluation must belong to one
 | `declared_scope`, `actual_scope` | no | repository-relative paths |
 | `blocker` | required for `TASK_BLOCKED` | see below |
 | `achievement_id` | no | achievement identity for reward deduplication |
-| `task_kind` | no | `implementation`, `documentation`, `investigation`, `review`, `test`, `optional`, `other` |
+| `task_kind` | no | `implementation`, `bugfix`, `test`, `fixture`, `configuration`, `investigation`, `documentation`, `security_review`, `integration`, `verification`, `release_preparation`, `review`, `optional`, `other` |
 | `classification` | no | `required`, `optional`, `follow_up` |
 | `source` | no | `self_reported` (default) or `observed` |
 | `metadata` | no | bounded JSON object; never interpreted as commands |
@@ -117,6 +117,13 @@ a `blocker` object:
 | `head_sha`, `base_sha` | no | hex git object names |
 | `path` | no | repository-relative path |
 | `artifact_hash` | no | opaque hash; identity only, not a signature |
+| `result` | no | `pass`, `fail`, `unknown` (default), `not_applicable` |
+| `producer_id`, `producer_kind` | no | who produced the evidence |
+| `subject_repository`, `subject_commit`, `subject_tree_digest` | no | what the evidence is about |
+| `policy_digest` | no | policy under which it was produced |
+| `content_digest` | no | digest of the identifying payload; a mismatch is an input error |
+| `collected_at` | no | collection timestamp |
+| `provenance`, `execution_id`, `environment_id` | no | audit metadata |
 | `summary` | no | bounded text |
 | `uri` | no | metadata only |
 | `observed` | no | true only for externally produced evidence |
@@ -163,6 +170,12 @@ Other rules:
   `conflicting`, and are reported.
 - Hash equality proves data identity, not correctness of the content and not
   who produced it.
+- `result` is independent of `state`: a genuine failing test is authentic
+  evidence with `result = fail`. Absent result is `unknown`, never `pass`.
+- A later `fail` for a kind invalidates an earlier success when the current
+  achievement state is computed.
+- Evidence bound to another repository/HEAD/policy is invalidated (`stale` or
+  `invalid`) at evaluation time.
 - Missing evidence and invalid evidence are distinct and reported separately.
 
 ## Analyzer and CI report ingestion
@@ -180,5 +193,15 @@ An invalid `head_sha` is ignored, not trusted.
 ## Git-derived evidence
 
 When `--git-repo` is used, the adapter adds `git-head` (`git_commit`) and,
-with `--base`, `git-diff` (`git_diff`) evidence, both `observed`. These are
+with `--base`, `git-diff` (`git_diff`) evidence, both `observed` and
+engine-generated. A dirty worktree is reported and prevents test evidence from
+being attributed to HEAD.
+
+## Stop reasons
+
+A stop reason (`session_capacity`, `owner_interrupt`, ...) is a claim in an
+agent-authored event. It is established only by acceptable evidence attached to
+that event whose metadata records `stop_reason`. An unconfirmed claim can
+suppress premature-exit deduction only as a `SUSPECTED` finding (not deducted by
+default); it never produces a completed verdict. These are
 real external observations of the repository, not agent claims.

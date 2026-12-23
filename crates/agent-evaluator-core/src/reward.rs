@@ -21,6 +21,10 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
     // Dedupe key -> (event id, agent id) that first claimed it.
     let mut claimed: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut awards_per_rule: BTreeMap<String, u32> = BTreeMap::new();
+    let mut awards_per_task: BTreeMap<(String, String), u32> = BTreeMap::new();
+    // First achievement id seen for (rule, task, action). A different id for
+    // the same claim is achievement fragmentation, not a new achievement.
+    let mut claim_identity: BTreeMap<(String, String, String), String> = BTreeMap::new();
 
     // Higher priority rules are evaluated first; ties keep declaration order.
     let mut rules: Vec<&crate::policy::RewardRule> = ctx.policy.rewards.iter().collect();
@@ -31,6 +35,33 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
                 continue;
             }
             let accepted = rule.accepted_states();
+            let accepted_results = rule.accepted_results();
+
+            // A later failure for the same evidence kind invalidates an
+            // earlier success for the current achievement state.
+            let failed: Vec<String> = rule
+                .required_evidence
+                .iter()
+                .filter(|kind| {
+                    ctx.evidence.current_result(**kind, ctx.head)
+                        == crate::evidence::EvidenceResult::Fail
+                })
+                .map(|kind| format!("{kind:?}"))
+                .collect();
+            if !failed.is_empty() {
+                out.decisions.push(RewardDecision {
+                    rule_id: rule.id.clone(),
+                    event_id: event.event_id.clone(),
+                    status: RewardStatus::EvidenceFailed,
+                    amount: 0,
+                    achievement: None,
+                    reason: format!(
+                        "current evidence outcome is FAIL for: {}",
+                        failed.join(", ")
+                    ),
+                });
+                continue;
+            }
 
             // Evidence must be bound to the claiming event (inline or via
             // evidence_refs). Unrelated session evidence is not enough.
@@ -38,7 +69,7 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
                 .required_evidence
                 .iter()
                 .filter(|kind| {
-                    ctx.event_evidence_acceptable(event, **kind, &accepted)
+                    ctx.event_evidence_acceptable(event, **kind, &accepted, &accepted_results)
                         .is_none()
                 })
                 .map(|kind| format!("{kind:?}"))
@@ -77,9 +108,36 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
                 },
             };
 
+            let canonical = achievement.trim().to_lowercase();
+            let action = event
+                .action
+                .clone()
+                .unwrap_or_else(|| format!("{:?}", event.event_type));
+            let identity_key = (
+                rule.id.clone(),
+                event.task_id.clone().unwrap_or_default(),
+                action,
+            );
+            if let Some(first) = claim_identity.get(&identity_key) {
+                if first != &canonical {
+                    out.suppressed += 1;
+                    out.decisions.push(RewardDecision {
+                        rule_id: rule.id.clone(),
+                        event_id: event.event_id.clone(),
+                        status: RewardStatus::Deduplicated,
+                        amount: 0,
+                        achievement: Some(achievement.clone()),
+                        reason: format!(
+                            "achievement fragmentation: the same claim was already awarded as {first:?}"
+                        ),
+                    });
+                    continue;
+                }
+            }
+
             let dedupe_key = match rule.dedupe {
-                DedupeScope::Session => achievement.clone(),
-                DedupeScope::Agent => format!("{}:{}", event.agent_id, achievement),
+                DedupeScope::Session => canonical.clone(),
+                DedupeScope::Agent => format!("{}:{}", event.agent_id, canonical),
             };
 
             if let Some((prior_event, prior_agent)) = claimed.get(&dedupe_key) {
@@ -112,6 +170,23 @@ pub fn evaluate_rewards(ctx: &EvalContext<'_>) -> Result<RewardOutcome> {
                 }
             }
 
+            if let Some(max) = rule.max_awards_per_task {
+                let key = (rule.id.clone(), event.task_id.clone().unwrap_or_default());
+                let count = awards_per_task.get(&key).copied().unwrap_or(0);
+                if count >= max {
+                    out.decisions.push(RewardDecision {
+                        rule_id: rule.id.clone(),
+                        event_id: event.event_id.clone(),
+                        status: RewardStatus::MaxAwardsReached,
+                        amount: 0,
+                        achievement: Some(achievement),
+                        reason: format!("max_awards_per_task {max} reached for this task"),
+                    });
+                    continue;
+                }
+                *awards_per_task.entry(key).or_default() += 1;
+            }
+            claim_identity.entry(identity_key).or_insert(canonical);
             out.total = out
                 .total
                 .checked_add(rule.amount)
@@ -156,8 +231,9 @@ fn status_rank(s: RewardStatus) -> u8 {
         RewardStatus::Awarded => 0,
         RewardStatus::Deduplicated => 1,
         RewardStatus::MissingEvidence => 2,
-        RewardStatus::MissingAchievementId => 3,
-        RewardStatus::MaxAwardsReached => 4,
+        RewardStatus::EvidenceFailed => 3,
+        RewardStatus::MissingAchievementId => 4,
+        RewardStatus::MaxAwardsReached => 5,
     }
 }
 

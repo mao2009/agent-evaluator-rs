@@ -94,18 +94,33 @@ pub enum EventSource {
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     Implementation,
-    Documentation,
-    Investigation,
-    Review,
+    Bugfix,
     Test,
+    Fixture,
+    Configuration,
+    Investigation,
+    Documentation,
+    SecurityReview,
+    Integration,
+    Verification,
+    ReleasePreparation,
+    Review,
     Optional,
     #[default]
     Other,
 }
 
 impl TaskKind {
+    /// Only these kinds are expected to change product code.
+    pub fn requires_product_change(self) -> bool {
+        matches!(
+            self,
+            TaskKind::Implementation | TaskKind::Bugfix | TaskKind::Integration
+        )
+    }
+
     pub fn is_implementation(self) -> bool {
-        matches!(self, TaskKind::Implementation)
+        self.requires_product_change()
     }
 }
 

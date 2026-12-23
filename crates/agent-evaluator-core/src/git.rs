@@ -11,10 +11,16 @@ use crate::error::{EvalError, Result};
 use crate::limits::Limits;
 use crate::validate::check_path;
 
-/// Run git with bounded stdout. stderr is drained on a separate thread so a
-/// chatty git cannot deadlock the pipe. The process is killed if stdout
-/// exceeds `limit`.
-fn run_git_limited(repo: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+/// Run git with bounded stdout and a wall-clock timeout. stderr and stdout are
+/// drained on separate threads so a chatty or hung git cannot deadlock or
+/// stall the evaluator.
+fn run_git_limited(
+    repo: &Path,
+    args: &[&str],
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>> {
+    use std::time::Instant;
     let mut child = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -23,36 +29,87 @@ fn run_git_limited(repo: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| EvalError::git(format!("failed to run git: {e}")))?;
-    let stderr_handle = {
-        let mut stderr = child.stderr.take();
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(pipe) = stderr.as_mut() {
-                let _ = pipe.take(64 * 1024).read_to_string(&mut text);
-            }
-            text
-        })
-    };
+
     let mut stdout = child
         .stdout
         .take()
         .ok_or_else(|| EvalError::git("git stdout was not captured"))?;
-    let mut out = Vec::new();
-    stdout
-        .by_ref()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut out)
+    let mut stderr = child.stderr.take();
+    let out_handle = std::thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
+        let mut kept = Vec::new();
+        let mut buf = [0u8; 8192];
+        let mut overflow = false;
+        loop {
+            let n = stdout.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if kept.len() <= limit {
+                let room = limit + 1 - kept.len();
+                kept.extend_from_slice(&buf[..n.min(room)]);
+            }
+            if kept.len() > limit {
+                // Keep draining so git can finish instead of blocking on a
+                // full pipe; the caller will treat this as an error.
+                overflow = true;
+            }
+        }
+        Ok((kept, overflow))
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(pipe) = stderr.as_mut() {
+            let mut buf = [0u8; 4096];
+            let mut kept = 0usize;
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if kept < 64 * 1024 {
+                    let room = 64 * 1024 - kept;
+                    text.push_str(&String::from_utf8_lossy(&buf[..n.min(room)]));
+                    kept += n.min(room);
+                }
+            }
+        }
+        text
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(EvalError::git(format!(
+                        "git {:?} timed out after {}s",
+                        args,
+                        timeout.as_secs()
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err(EvalError::git(format!("failed to wait for git: {e}")));
+            }
+        }
+    };
+    let (out, overflow) = out_handle
+        .join()
+        .map_err(|_| EvalError::git("git stdout reader panicked"))?
         .map_err(|e| EvalError::git(format!("failed to read git output: {e}")))?;
-    if out.len() > limit {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = stderr_handle.join();
+    let stderr = err_handle.join().unwrap_or_default();
+    if overflow {
         return Err(EvalError::git(format!("git output exceeded {limit} bytes")));
     }
-    let status = child
-        .wait()
-        .map_err(|e| EvalError::git(format!("failed to wait for git: {e}")))?;
-    let stderr = stderr_handle.join().unwrap_or_default();
     if !status.success() {
         let stderr = stderr.chars().take(500).collect::<String>();
         return Err(EvalError::git(format!(
@@ -65,8 +122,12 @@ fn run_git_limited(repo: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> 
     Ok(out)
 }
 
+fn default_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(30)
+}
+
 fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    run_git_limited(repo, args, 1024 * 1024)
+    run_git_limited(repo, args, 1024 * 1024, default_timeout())
 }
 
 fn resolve(repo: &Path, rev: &str) -> Result<String> {
@@ -93,7 +154,9 @@ pub fn collect(
     base: Option<&str>,
     head: Option<&str>,
     limits: &Limits,
+    timeout_seconds: u64,
 ) -> Result<GitContext> {
+    let timeout = std::time::Duration::from_secs(timeout_seconds.max(1));
     if !repo.is_dir() {
         return Err(EvalError::git(format!(
             "repository path {} is not a directory",
@@ -123,6 +186,7 @@ pub fn collect(
             repo,
             &["diff", "--name-status", "-z", base, &head_sha, "--"],
             limits.max_input_bytes,
+            timeout,
         )?;
         let tokens: Vec<&[u8]> = out.split(|b| *b == 0).collect();
         let mut i = 0;
@@ -163,10 +227,19 @@ pub fn collect(
             });
         }
     }
+    let tree_sha = run_git(repo, &["rev-parse", &format!("{head_sha}^{{tree}}")])
+        .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty());
+    let dirty = run_git(repo, &["status", "--porcelain"])
+        .map(|out| !out.is_empty())
+        .unwrap_or(true);
     Ok(GitContext {
         head_sha,
         base_sha,
         branch,
+        tree_sha,
+        dirty,
         changed_files,
     })
 }
