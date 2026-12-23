@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mao2009/agent-evaluator-rs/schemas/evidence.schema.json",
+  "title": "Evidence",
+  "description": "One piece of evidence backing an agent claim. Evidence is data, never code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind"],
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "kind": {
+      "enum": [
+        "git_commit", "git_diff", "file_hash", "build_result", "test_result",
+        "runtime_result", "ci_result", "review_result", "artifact_hash",
+        "milestone", "external_observation", "owner_approval"
+      ]
+    },
+    "state": {
+      "enum": ["self_reported", "observed", "verified", "missing", "invalid", "stale", "conflicting"],
+      "description": "If omitted: observed when observed=true, else self_reported."
+    },
+    "source": { "type": "string", "maxLength": 4096 },
+    "head_sha": { "$ref": "#/$defs/sha" },
+    "base_sha": { "$ref": "#/$defs/sha" },
+    "path": { "$ref": "#/$defs/path" },
+    "artifact_hash": { "$ref": "#/$defs/id" },
+    "summary": { "type": "string", "maxLength": 4096 },
+    "uri": { "type": "string", "maxLength": 4096 },
+    "observed": { "type": "boolean", "default": false },
+    "metadata": { "type": "object" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f]*$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*\\\\)(?!.*[\\u0000-\\u001f]).+$",
+      "description": "Repository-relative POSIX path: no absolute path, no '..', no backslash, no control characters."
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{7,40}$"
+    }
+  }
+}

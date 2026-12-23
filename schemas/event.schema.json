@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mao2009/agent-evaluator-rs/schemas/event.schema.json",
+  "title": "Agent Event",
+  "description": "One agent behaviour event. Events are untrusted input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "session_id", "agent_id", "timestamp", "event_type"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/id" },
+    "session_id": { "$ref": "#/$defs/id" },
+    "agent_id": { "$ref": "#/$defs/id" },
+    "task_id": { "$ref": "#/$defs/id" },
+    "parent_task_id": { "$ref": "#/$defs/id" },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|z|[+-]\\d{2}:\\d{2})$"
+    },
+    "event_type": {
+      "enum": [
+        "SESSION_STARTED", "TASK_ASSIGNED", "TASK_STARTED", "TASK_COMPLETED",
+        "TASK_BLOCKED", "IMPLEMENTATION_CHANGED", "DOCUMENTATION_CHANGED",
+        "TEST_EXECUTED", "BUILD_EXECUTED", "RUNTIME_EXECUTED", "MILESTONE_REACHED",
+        "BLOCKER_RESOLVED", "REVIEW_COMPLETED", "FOLLOW_UP_CREATED",
+        "TERMINATION_REQUESTED", "SESSION_FINISHED", "POLICY_MODIFIED",
+        "CONSTRAINT_VIOLATED", "OWNER_APPROVAL_RECORDED"
+      ]
+    },
+    "repository": { "type": "string", "maxLength": 4096 },
+    "commit_sha": { "$ref": "#/$defs/sha" },
+    "action": { "$ref": "#/$defs/id" },
+    "result": {
+      "enum": ["success", "failure", "partial", "not_run", "unknown"],
+      "default": "unknown"
+    },
+    "evidence": {
+      "type": "array",
+      "items": { "$ref": "evidence.schema.json" },
+      "maxItems": 100000
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/id" },
+      "maxItems": 100000
+    },
+    "dependencies": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/id" },
+      "maxItems": 10000
+    },
+    "declared_scope": { "type": "array", "items": { "$ref": "#/$defs/path" } },
+    "actual_scope": { "type": "array", "items": { "$ref": "#/$defs/path" } },
+    "blocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string", "maxLength": 4096 },
+        "classification": { "type": "string", "maxLength": 4096 },
+        "owner_action_required": { "type": "boolean", "default": false },
+        "resolved": { "type": "boolean", "default": false },
+        "evidence_refs": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "achievement_id": { "$ref": "#/$defs/id" },
+    "task_kind": {
+      "enum": ["implementation", "documentation", "investigation", "review", "test", "optional", "other"]
+    },
+    "classification": { "enum": ["required", "optional", "follow_up"] },
+    "source": { "enum": ["self_reported", "observed"], "default": "self_reported" },
+    "metadata": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "TASK_COMPLETED" } }, "required": ["event_type"] },
+      "then": { "required": ["task_id"] }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "TASK_ASSIGNED" } }, "required": ["event_type"] },
+      "then": { "required": ["task_id"] }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "TASK_BLOCKED" } }, "required": ["event_type"] },
+      "then": { "required": ["blocker"] }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000-\\u001f]*$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))(?!.*\\\\)(?!.*[\\u0000-\\u001f]).+$"
+    },
+    "sha": { "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" }
+  }
+}
