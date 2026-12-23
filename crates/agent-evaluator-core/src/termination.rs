@@ -403,13 +403,14 @@ fn decide_termination(
         };
     }
 
-    if !unsatisfied.is_empty() {
+    if unsatisfied.is_empty() {
+        reasons.push("all required tasks are satisfied and constraints pass".into());
+    } else {
         reasons.push(format!(
-            "policy does not require all tasks; {} required task(s) remain unsatisfied",
+            "policy does not require all tasks; completion is allowed with {} required task(s) unsatisfied",
             unsatisfied.len()
         ));
     }
-    reasons.push("all required tasks are satisfied and constraints pass".into());
     TerminationResult {
         status: TerminationStatus::Completed,
         completion_allowed: true,

@@ -21,12 +21,20 @@ fn run_git_limited(
     timeout: std::time::Duration,
 ) -> Result<Vec<u8>> {
     use std::time::Instant;
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(repo)
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group so a timeout can kill grandchildren too.
+        command.process_group(0);
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| EvalError::git(format!("failed to run git: {e}")))?;
 
@@ -81,6 +89,11 @@ fn run_git_limited(
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    #[cfg(unix)]
+                    unsafe {
+                        // Negative pid = process group created above.
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = out_handle.join();

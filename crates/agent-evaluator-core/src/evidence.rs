@@ -206,8 +206,14 @@ impl Evidence {
             artifact_hash: Option<&'a str>,
             result: Option<EvidenceResult>,
             producer_id: Option<&'a str>,
+            subject_repository: Option<&'a str>,
             subject_commit: Option<&'a str>,
+            subject_tree_digest: Option<&'a str>,
             policy_digest: Option<&'a str>,
+            collected_at: Option<&'a str>,
+            provenance: Option<&'a str>,
+            execution_id: Option<&'a str>,
+            environment_identity: Option<&'a str>,
             summary: Option<&'a str>,
             observed: bool,
         }
@@ -222,8 +228,14 @@ impl Evidence {
             artifact_hash: self.artifact_hash.as_deref(),
             result: self.result,
             producer_id: self.producer_id.as_deref(),
+            subject_repository: self.subject_repository.as_deref(),
             subject_commit: self.subject_commit.as_deref(),
+            subject_tree_digest: self.subject_tree_digest.as_deref(),
             policy_digest: self.policy_digest.as_deref(),
+            collected_at: self.collected_at.as_deref(),
+            provenance: self.provenance.as_deref(),
+            execution_id: self.execution_id.as_deref(),
+            environment_identity: self.environment_identity.as_deref(),
             summary: self.summary.as_deref(),
             observed: self.observed,
         };
@@ -432,9 +444,12 @@ impl EvidenceIndex {
                     ev.state = Some(EvidenceState::Invalid);
                 }
             }
-            if let (Some(repo), Some(subject)) = (repository, &ev.subject_repository) {
-                if repo != subject {
-                    ev.state = Some(EvidenceState::Invalid);
+            if let Some(subject) = &ev.subject_repository {
+                match repository {
+                    Some(repo) if repo == subject => {}
+                    // A declared subject with no session identity is
+                    // unverifiable: fail closed rather than accept it.
+                    _ => ev.state = Some(EvidenceState::Invalid),
                 }
             }
             let subject = ev.subject_commit.as_deref().or(ev.head_sha.as_deref());
@@ -446,10 +461,14 @@ impl EvidenceIndex {
         }
     }
 
-    /// Current outcome for an evidence kind: the latest acceptable entry by
-    /// `(collected_at, id)`. Absence is UNKNOWN, never PASS.
+    /// Current outcome for an evidence kind. Absence is UNKNOWN, never PASS.
+    ///
+    /// A FAIL can only be superseded by a PASS with a strictly later
+    /// `collected_at`. Without timestamps the order is unknown, so a FAIL wins
+    /// (fail-closed). This prevents an untimestamped late failure from being
+    /// hidden behind an earlier success.
     pub fn current_result(&self, kind: EvidenceKind, head: Option<&str>) -> EvidenceResult {
-        let mut entries: Vec<(&String, &Evidence)> = self
+        let entries: Vec<(&String, &Evidence)> = self
             .entries
             .iter()
             .filter(|(id, e)| {
@@ -460,11 +479,37 @@ impl EvidenceIndex {
                     )
             })
             .collect();
-        entries.sort_by(|a, b| {
+        if entries.is_empty() {
+            return EvidenceResult::Unknown;
+        }
+        let fails: Vec<&Evidence> = entries
+            .iter()
+            .map(|(_, e)| *e)
+            .filter(|e| e.effective_result() == EvidenceResult::Fail)
+            .collect();
+        if !fails.is_empty() {
+            let last_pass = entries
+                .iter()
+                .filter(|(_, e)| e.effective_result() == EvidenceResult::Pass)
+                .filter_map(|(_, e)| e.collected_at.as_deref())
+                .max();
+            let all_superseded =
+                fails
+                    .iter()
+                    .all(|f| match (f.collected_at.as_deref(), last_pass) {
+                        (Some(fail_at), Some(pass_at)) => fail_at < pass_at,
+                        _ => false,
+                    });
+            if !all_superseded {
+                return EvidenceResult::Fail;
+            }
+        }
+        let mut sorted = entries;
+        sorted.sort_by(|a, b| {
             (a.1.collected_at.as_deref().unwrap_or(""), a.0.as_str())
                 .cmp(&(b.1.collected_at.as_deref().unwrap_or(""), b.0.as_str()))
         });
-        entries
+        sorted
             .last()
             .map(|(_, e)| e.effective_result())
             .unwrap_or(EvidenceResult::Unknown)

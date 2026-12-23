@@ -521,4 +521,23 @@ fn mcp_locked_mode_rejects_request_policy() {
     assert!(status.success(), "{stderr}");
     assert_eq!(lines[0]["result"]["isError"], true);
     assert_eq!(lines[1]["result"]["isError"], false);
+
+    // --policy-lock implies locked mode: a pinned digest must not be silently
+    // weaker than it looks.
+    let out = run(&[
+        "policy",
+        "validate",
+        common_policy().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    let digest = serde_json::from_str::<Value>(&stdout(&out)).unwrap()["policy_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, lines, stderr) =
+        mcp_responses(&input, &["--policy", &policy, "--policy-lock", &digest]);
+    assert!(status.success(), "{stderr}");
+    assert_eq!(lines[0]["result"]["isError"], true);
+    assert_eq!(lines[1]["result"]["isError"], false);
 }

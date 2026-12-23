@@ -376,6 +376,49 @@ fn premature_exit(
     termination: &TerminationResult,
     rule: &PenaltyRule,
 ) -> Vec<PenaltyFinding> {
+    let mut out = prior_unconfirmed_stops(ctx, rule);
+    out.extend(premature_exit_final(ctx, termination, rule));
+    out
+}
+
+/// Earlier session stops in a continuation chain are not erased by a later
+/// session. A stop with a confirmed external reason is exempt; otherwise it is
+/// recorded as SUSPECTED (not deducted by default).
+fn prior_unconfirmed_stops(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyFinding> {
+    let terminals: Vec<&Event> = ctx
+        .events
+        .iter()
+        .filter(|e| e.event_type.is_terminal())
+        .collect();
+    if terminals.len() < 2 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for event in terminals.iter().take(terminals.len() - 1) {
+        if ctx.confirmed_stop_reason(event).is_some() {
+            continue;
+        }
+        let mut f = finding(
+            rule,
+            FindingSeverity::Suspected,
+            None,
+            vec![event.event_id.clone()],
+            "an earlier session stop was followed by resumed work without a confirmed external reason",
+        );
+        f.exceptions.push(
+            "not deducted unless count_suspected; the later session does not erase the earlier stop"
+                .into(),
+        );
+        out.push(f);
+    }
+    out
+}
+
+fn premature_exit_final(
+    ctx: &EvalContext<'_>,
+    termination: &TerminationResult,
+    rule: &PenaltyRule,
+) -> Vec<PenaltyFinding> {
     let Some(term_event) = ctx.termination_event() else {
         return Vec::new();
     };

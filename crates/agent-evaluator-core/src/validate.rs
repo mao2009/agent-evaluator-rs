@@ -117,8 +117,16 @@ pub fn timestamp_instant(value: &str) -> Option<(i64, u32)> {
     let hour = num(11..13)?;
     let minute = num(14..16)?;
     let second = num(17..19)?;
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
     if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || !(1..=days_in_month).contains(&day)
         || hour > 23
         || minute > 59
         || second > 60
@@ -193,33 +201,6 @@ pub fn check_timestamp(value: &str) -> Result<()> {
             "timestamp {value:?} is not RFC3339-shaped (expected YYYY-MM-DDTHH:MM:SSZ)"
         )));
     }
-    // Offset is required: Z, +HH:MM or -HH:MM.
-    let rest = &value[19..];
-    let offset_ok = rest == "Z"
-        || rest == "z"
-        || (rest.len() == 6
-            && (rest.starts_with('+') || rest.starts_with('-'))
-            && rest.as_bytes()[1..3].iter().all(u8::is_ascii_digit)
-            && rest.as_bytes()[3] == b':'
-            && rest.as_bytes()[4..6].iter().all(u8::is_ascii_digit));
-    let fraction_ok = rest.starts_with('.')
-        && rest
-            .chars()
-            .take_while(|c| *c == '.' || c.is_ascii_digit())
-            .count()
-            > 1
-        && {
-            let after = &rest[rest
-                .chars()
-                .take_while(|c| *c == '.' || c.is_ascii_digit())
-                .count()..];
-            after == "Z" || after == "z"
-        };
-    if !(offset_ok || fraction_ok) {
-        return Err(EvalError::event(format!(
-            "timestamp {value:?} must end with Z or a numeric UTC offset"
-        )));
-    }
     if timestamp_instant(value).is_none() {
         return Err(EvalError::event(format!(
             "timestamp {value:?} has an invalid date, time or offset"
@@ -268,6 +249,10 @@ mod tests {
     fn timestamps_are_rfc3339_shaped() {
         assert!(check_timestamp("2026-13-01T00:00:00Z").is_err());
         assert!(check_timestamp("2026-01-01T25:00:00Z").is_err());
+        assert!(check_timestamp("2026-02-31T00:00:00Z").is_err());
+        assert!(check_timestamp("2026-02-29T00:00:00Z").is_err());
+        assert!(check_timestamp("2024-02-29T00:00:00Z").is_ok());
+        assert!(check_timestamp("2026-01-01T00:00:00.5+09:00").is_ok());
         assert!(check_timestamp("2026-01-02T03:04:05Z").is_ok());
         assert!(check_timestamp("2026-01-02T03:04:05+09:00").is_ok());
         assert!(check_timestamp("2026-01-02T03:04:05.123Z").is_ok());

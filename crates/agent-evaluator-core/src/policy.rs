@@ -592,6 +592,18 @@ impl Policy {
                     return fail(format!("reward {:?} action_prefix is empty", r.id));
                 }
             }
+            for result in &r.accepted_evidence_results {
+                if matches!(
+                    result,
+                    crate::evidence::EvidenceResult::Fail
+                        | crate::evidence::EvidenceResult::Unknown
+                ) {
+                    return fail(format!(
+                        "reward {:?} must not accept {result:?} evidence; fail/unknown can never back a reward",
+                        r.id
+                    ));
+                }
+            }
             for state in r.accepted_states() {
                 if !matches!(state, EvidenceState::Observed | EvidenceState::Verified) {
                     return fail(format!(
@@ -646,6 +658,18 @@ impl Policy {
                     "constraint {:?} of kind forbidden_actions must list actions",
                     c.id
                 ));
+            }
+            for result in &c.accepted_results {
+                if matches!(
+                    result,
+                    crate::evidence::EvidenceResult::Fail
+                        | crate::evidence::EvidenceResult::Unknown
+                ) {
+                    return fail(format!(
+                        "constraint {:?} must not accept {result:?} evidence; fail/unknown can never satisfy a constraint",
+                        c.id
+                    ));
+                }
             }
             for state in c.accepted_states() {
                 if !matches!(state, EvidenceState::Observed | EvidenceState::Verified) {

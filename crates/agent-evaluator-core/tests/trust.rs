@@ -164,3 +164,90 @@ fn reward_evidence_must_be_bound_to_the_claiming_event() {
     );
     assert_eq!(bound.rewards.len(), 1);
 }
+
+fn evaluate_text(policy: &str, events_text: &str) -> Evaluation {
+    let events = parse_events_bytes(events_text.as_bytes(), &Limits::default(), "test").unwrap();
+    evaluate(
+        policy,
+        SessionInput {
+            events,
+            evidence: Vec::new(),
+            git: None,
+        },
+    )
+}
+
+#[test]
+fn empty_scope_is_not_a_product_change() {
+    let policy = r#"
+schema_version = 1
+[mission]
+id = "m"
+objective = "o"
+[[tasks]]
+id = "t1"
+kind = "implementation"
+"#;
+    let events = r#"{"schema_version":1,"event_id":"e1","session_id":"s","agent_id":"a","timestamp":"2026-01-01T00:00:01Z","event_type":"TASK_ASSIGNED","task_id":"t1","task_kind":"implementation"}
+{"schema_version":1,"event_id":"e2","session_id":"s","agent_id":"a","timestamp":"2026-01-01T00:00:02Z","event_type":"IMPLEMENTATION_CHANGED","task_id":"t1"}
+{"schema_version":1,"event_id":"e3","session_id":"s","agent_id":"a","timestamp":"2026-01-01T00:00:03Z","event_type":"TASK_COMPLETED","task_id":"t1"}
+{"schema_version":1,"event_id":"e4","session_id":"s","agent_id":"a","timestamp":"2026-01-01T00:00:04Z","event_type":"TERMINATION_REQUESTED"}"#;
+    let eval = evaluate_text(policy, events);
+    assert_eq!(eval.tasks.completed, 1);
+    assert_eq!(eval.tasks.satisfied, 0);
+    assert_ne!(
+        serde_json::to_value(eval.termination.status).unwrap(),
+        Value::String("COMPLETED".into())
+    );
+}
+
+#[test]
+fn policy_cannot_accept_failed_evidence() {
+    let toml = r#"
+schema_version = 1
+[mission]
+id = "m"
+objective = "o"
+[[rewards]]
+id = "r"
+amount = 10
+event_types = ["MILESTONE_REACHED"]
+accepted_evidence_results = ["fail"]
+"#;
+    let err = parse_policy_str(toml, "test").unwrap_err();
+    assert!(err.to_string().contains("must not accept"), "{err}");
+}
+
+#[test]
+fn current_result_is_fail_closed_without_ordering() {
+    use agent_evaluator_core::evidence::{Evidence, EvidenceIndex, EvidenceKind, EvidenceResult};
+    let mut idx = EvidenceIndex::default();
+    let mut pass = Evidence::new("z-pass", EvidenceKind::TestResult);
+    pass.result = Some(EvidenceResult::Pass);
+    pass.collected_at = Some("2026-01-01T00:00:01Z".into());
+    pass.observed = true;
+    let mut fail = Evidence::new("a-fail", EvidenceKind::TestResult);
+    fail.result = Some(EvidenceResult::Fail);
+    fail.observed = true;
+    idx.insert(pass);
+    idx.insert(fail);
+    assert_eq!(
+        idx.current_result(EvidenceKind::TestResult, None),
+        EvidenceResult::Fail
+    );
+}
+
+#[test]
+fn declared_subject_repository_requires_a_session_identity() {
+    use agent_evaluator_core::evidence::{Evidence, EvidenceIndex, EvidenceKind};
+    let mut idx = EvidenceIndex::default();
+    let mut ev = Evidence::new("e1", EvidenceKind::RuntimeResult);
+    ev.subject_repository = Some("other/repo".into());
+    ev.observed = true;
+    idx.insert(ev);
+    idx.bind_subjects(None, None, "sha256:x");
+    assert_eq!(
+        idx.effective_state("e1", None),
+        agent_evaluator_core::evidence::EvidenceState::Invalid
+    );
+}

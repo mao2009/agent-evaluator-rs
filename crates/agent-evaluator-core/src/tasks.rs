@@ -298,11 +298,11 @@ impl TaskGraph {
             return;
         };
         let task = self.ensure(task_id);
+        // An empty scope is UNKNOWN, never a product change.
         let is_product = event
             .actual_scope
             .iter()
-            .any(|p| scope.classify(p) == crate::policy::FileClass::Product)
-            || (event.actual_scope.is_empty() && implementation);
+            .any(|p| scope.classify(p) == crate::policy::FileClass::Product);
         if implementation {
             if is_product {
                 task.product_change_events.push(event.event_id.clone());

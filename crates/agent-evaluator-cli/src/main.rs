@@ -208,8 +208,11 @@ fn run(cli: Cli) -> Result<i32, AppError> {
 }
 
 fn cmd_mcp(args: McpArgs) -> Result<i32, AppError> {
-    if args.locked && args.policy.is_none() {
-        return Err(AppError::usage("--locked requires --policy"));
+    // A pinned digest without locked mode would be silently weaker than it
+    // looks, so --policy-lock implies locked mode.
+    let locked = args.locked || args.policy_lock.is_some();
+    if locked && args.policy.is_none() {
+        return Err(AppError::usage("--locked/--policy-lock requires --policy"));
     }
     let policy = match args.policy {
         Some(path) => {
@@ -219,7 +222,7 @@ fn cmd_mcp(args: McpArgs) -> Result<i32, AppError> {
         }
         None => None,
     };
-    mcp::run(policy, args.locked).map_err(AppError::general)
+    mcp::run(policy, locked).map_err(AppError::general)
 }
 
 const STARTER_POLICY: &str = r#"# agent-evaluation.toml - starter policy
