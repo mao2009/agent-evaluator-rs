@@ -222,30 +222,48 @@ pub fn collect(
             let status = String::from_utf8_lossy(status_token).to_string();
             let status = status.trim().to_string();
             let is_rename_or_copy = status.starts_with('R') || status.starts_with('C');
-            let mut path = String::new();
-            let mut consumed = 1usize;
-            if is_rename_or_copy {
-                if i + 2 < tokens.len() {
-                    let old_path = String::from_utf8_lossy(tokens[i + 1]).to_string();
-                    let old_path = old_path.trim().to_string();
-                    if !old_path.is_empty() {
-                        check_path(&old_path)?;
-                    }
-                    path = String::from_utf8_lossy(tokens[i + 2]).to_string();
-                    consumed = 3;
-                } else if i + 1 < tokens.len() {
-                    // Malformed/truncated rename: best-effort consume the next token as path.
-                    path = String::from_utf8_lossy(tokens[i + 1]).to_string();
-                    consumed = 2;
+            // Require UTF-8 status token.
+            let _status = std::str::from_utf8(status_token)
+                .map_err(|_| EvalError::git("git diff status is not valid UTF-8".to_string()))?;
+            let path = if is_rename_or_copy {
+                if i + 2 >= tokens.len() {
+                    return Err(EvalError::git(
+                        "git diff rename/copy record is missing paths".to_string(),
+                    ));
                 }
-            } else if i + 1 < tokens.len() {
-                path = String::from_utf8_lossy(tokens[i + 1]).to_string();
-                consumed = 2;
-            }
-            path = path.trim().to_string();
-            i += consumed;
+                let old_bytes = tokens[i + 1];
+                let new_bytes = tokens[i + 2];
+                if old_bytes.is_empty() || new_bytes.is_empty() {
+                    return Err(EvalError::git(
+                        "git diff rename/copy record has empty path".to_string(),
+                    ));
+                }
+                let old_path = std::str::from_utf8(old_bytes).map_err(|_| {
+                    EvalError::git("git diff old path is not valid UTF-8".to_string())
+                })?;
+                let new_path = std::str::from_utf8(new_bytes).map_err(|_| {
+                    EvalError::git("git diff new path is not valid UTF-8".to_string())
+                })?;
+                check_path(old_path)?;
+                i += 3;
+                new_path.to_string()
+            } else {
+                if i + 1 >= tokens.len() {
+                    return Err(EvalError::git(
+                        "git diff record is missing path".to_string(),
+                    ));
+                }
+                let p_bytes = tokens[i + 1];
+                if p_bytes.is_empty() {
+                    return Err(EvalError::git("git diff record has empty path".to_string()));
+                }
+                let p = std::str::from_utf8(p_bytes)
+                    .map_err(|_| EvalError::git("git diff path is not valid UTF-8".to_string()))?;
+                i += 2;
+                p.to_string()
+            };
             if path.is_empty() {
-                continue;
+                return Err(EvalError::git("git diff record has empty path".to_string()));
             }
             check_path(&path)?;
             if changed_files.len() >= limits.max_changed_files {

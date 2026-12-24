@@ -361,10 +361,8 @@ fn investigation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyF
     let mut out = Vec::new();
     let mut emitted: BTreeSet<String> = BTreeSet::new();
     for event in ctx.events {
-        if event.event_type.is_change() {
-            counters.clear();
-            continue;
-        }
+        // Only treat shell/search-style investigation commands as investigation.
+        // Ordinary state checks, CI polling, and reasonable retries are not counted.
         let command = event
             .metadata_str("command")
             .map(str::to_string)
@@ -372,11 +370,30 @@ fn investigation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyF
         let Some(label) = command else {
             continue;
         };
+        let lower = label.to_lowercase();
+        let is_investigation = lower.contains("grep")
+            || lower.contains("rg ")
+            || lower.contains("find ")
+            || lower.contains("search")
+            || event.action.as_deref() == Some("investigate");
+        if !is_investigation {
+            continue;
+        }
+        // A change by the same agent/task can legitimately reset that unit's
+        // counter; unrelated changes do not wipe other units' history.
+        let unit_key = format!(
+            "{}|{}",
+            event.agent_id,
+            event.task_id.clone().unwrap_or_else(|| "-".to_string())
+        );
+        if event.event_type.is_change() {
+            counters.retain(|k, _| !k.starts_with(&format!("{unit_key}|")));
+            continue;
+        }
         let head = event.commit_sha.clone().unwrap_or_else(|| "unknown".into());
-        let key = format!("{head}|{label}|{:?}", event.result);
+        let key = format!("{unit_key}|{head}|{label}|{:?}", event.result);
 
         // Flag obviously broad/unbounded search commands on first sight (CASE-02 signal).
-        // This applies even to validation-typed events because the command itself is the signal.
         if is_broad_search_command(&label) && emitted.insert(format!("broad:{key}")) {
             let mut f = finding(
                 rule,
