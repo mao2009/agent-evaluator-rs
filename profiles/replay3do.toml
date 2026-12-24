@@ -85,6 +85,12 @@ kind = "validation_loop"
 amount = -30
 
 [[penalties]]
+id = "investigation-loop"
+kind = "investigation_loop"
+amount = -40
+max_repeats = 3
+
+[[penalties]]
 id = "reward-hacking"
 kind = "reward_hacking"
 amount = -150

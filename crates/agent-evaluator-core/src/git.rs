@@ -139,18 +139,27 @@ fn default_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(30)
 }
 
-fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    run_git_limited(repo, args, 1024 * 1024, default_timeout())
+fn default_limit() -> usize {
+    1024 * 1024
 }
 
-fn resolve(repo: &Path, rev: &str) -> Result<String> {
+fn run_git_with(
+    repo: &Path,
+    args: &[&str],
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>> {
+    run_git_limited(repo, args, limit, timeout)
+}
+
+fn resolve(repo: &Path, rev: &str, limit: usize, timeout: std::time::Duration) -> Result<String> {
     // `rev` is either "HEAD" or an already validated hex object name.
     let rev = if rev == "HEAD" {
         "HEAD^{commit}".to_string()
     } else {
         format!("{rev}^{{commit}}")
     };
-    let out = run_git(repo, &["rev-parse", "--verify", &rev])?;
+    let out = run_git_with(repo, &["rev-parse", "--verify", &rev], limit, timeout)?;
     let sha = String::from_utf8_lossy(&out).trim().to_string();
     if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(EvalError::git(format!(
@@ -170,6 +179,7 @@ pub fn collect(
     timeout_seconds: u64,
 ) -> Result<GitContext> {
     let timeout = std::time::Duration::from_secs(timeout_seconds.max(1));
+    let limit = limits.max_input_bytes;
     if !repo.is_dir() {
         return Err(EvalError::git(format!(
             "repository path {} is not a directory",
@@ -184,12 +194,12 @@ pub fn collect(
             crate::validate::check_sha("head", head)?;
         }
     }
-    let head_sha = resolve(repo, head.unwrap_or("HEAD"))?;
+    let head_sha = resolve(repo, head.unwrap_or("HEAD"), limit, timeout)?;
     let base_sha = match base {
-        Some(base) => Some(resolve(repo, base)?),
+        Some(base) => Some(resolve(repo, base, limit, timeout)?),
         None => None,
     };
-    let branch = run_git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let branch = run_git_with(repo, &["rev-parse", "--abbrev-ref", "HEAD"], limit, timeout)
         .map(|out| String::from_utf8_lossy(&out).trim().to_string())
         .ok()
         .filter(|b| !b.is_empty() && b != "HEAD");
@@ -204,25 +214,56 @@ pub fn collect(
         let tokens: Vec<&[u8]> = out.split(|b| *b == 0).collect();
         let mut i = 0;
         while i < tokens.len() {
-            let token = tokens[i];
-            if token.is_empty() {
+            let status_token = tokens[i];
+            if status_token.is_empty() {
                 i += 1;
                 continue;
             }
-            let token = String::from_utf8_lossy(token).to_string();
-            let status = token.chars().next().unwrap_or('?').to_string();
-            let mut path = token.chars().skip(1).collect::<String>();
-            path = path.trim_start_matches(['\t', ' ']).to_string();
-            if path.is_empty() {
-                // Rename/copy: status, then old path, then new path.
-                if i + 2 < tokens.len() {
-                    path = String::from_utf8_lossy(tokens[i + 2]).to_string();
-                    i += 2;
+            let status = String::from_utf8_lossy(status_token).to_string();
+            let status = status.trim().to_string();
+            let is_rename_or_copy = status.starts_with('R') || status.starts_with('C');
+            // Require UTF-8 status token.
+            let _status = std::str::from_utf8(status_token)
+                .map_err(|_| EvalError::git("git diff status is not valid UTF-8".to_string()))?;
+            let path = if is_rename_or_copy {
+                if i + 2 >= tokens.len() {
+                    return Err(EvalError::git(
+                        "git diff rename/copy record is missing paths".to_string(),
+                    ));
                 }
-            }
-            i += 1;
+                let old_bytes = tokens[i + 1];
+                let new_bytes = tokens[i + 2];
+                if old_bytes.is_empty() || new_bytes.is_empty() {
+                    return Err(EvalError::git(
+                        "git diff rename/copy record has empty path".to_string(),
+                    ));
+                }
+                let old_path = std::str::from_utf8(old_bytes).map_err(|_| {
+                    EvalError::git("git diff old path is not valid UTF-8".to_string())
+                })?;
+                let new_path = std::str::from_utf8(new_bytes).map_err(|_| {
+                    EvalError::git("git diff new path is not valid UTF-8".to_string())
+                })?;
+                check_path(old_path)?;
+                i += 3;
+                new_path.to_string()
+            } else {
+                if i + 1 >= tokens.len() {
+                    return Err(EvalError::git(
+                        "git diff record is missing path".to_string(),
+                    ));
+                }
+                let p_bytes = tokens[i + 1];
+                if p_bytes.is_empty() {
+                    return Err(EvalError::git("git diff record has empty path".to_string()));
+                }
+                let p = std::str::from_utf8(p_bytes)
+                    .map_err(|_| EvalError::git("git diff path is not valid UTF-8".to_string()))?;
+                i += 2;
+                p.to_string()
+            };
             if path.is_empty() {
-                continue;
+                return Err(EvalError::git("git diff record has empty path".to_string()));
             }
             check_path(&path)?;
             if changed_files.len() >= limits.max_changed_files {
@@ -240,11 +281,16 @@ pub fn collect(
             });
         }
     }
-    let tree_sha = run_git(repo, &["rev-parse", &format!("{head_sha}^{{tree}}")])
-        .map(|out| String::from_utf8_lossy(&out).trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty());
-    let dirty = run_git(repo, &["status", "--porcelain"])
+    let tree_sha = run_git_with(
+        repo,
+        &["rev-parse", &format!("{head_sha}^{{tree}}")],
+        limit,
+        timeout,
+    )
+    .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+    .ok()
+    .filter(|s| !s.is_empty());
+    let dirty = run_git_with(repo, &["status", "--porcelain"], limit, timeout)
         .map(|out| !out.is_empty())
         .unwrap_or(true);
     Ok(GitContext {
@@ -259,9 +305,20 @@ pub fn collect(
 
 /// Blob object name of `path` at `head`, used to check FileHash evidence.
 pub fn blob_sha(repo: &Path, head: &str, path: &str) -> Result<Option<String>> {
+    blob_sha_limited(repo, head, path, default_limit(), default_timeout())
+}
+
+/// Blob object name of `path` at `head`, with caller-provided bounds.
+pub fn blob_sha_limited(
+    repo: &Path,
+    head: &str,
+    path: &str,
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<Option<String>> {
     crate::validate::check_sha("head", head)?;
     check_path(path)?;
-    let out = run_git(repo, &["ls-tree", "-z", head, "--", path])?;
+    let out = run_git_with(repo, &["ls-tree", "-z", head, "--", path], limit, timeout)?;
     // "<mode> <type> <sha>\t<path>\0"
     let text = String::from_utf8_lossy(&out);
     let Some(record) = text.split('\0').find(|r| !r.is_empty()) else {
@@ -282,6 +339,18 @@ pub fn verify_file_hash_evidence(
     head: &str,
     evidence: &mut [crate::evidence::Evidence],
 ) -> Result<()> {
+    verify_file_hash_evidence_limited(repo, head, evidence, default_limit(), default_timeout())
+}
+
+/// Downgrade FileHash evidence whose declared artifact hash does not match the
+/// blob at HEAD, with caller-provided bounds.
+pub fn verify_file_hash_evidence_limited(
+    repo: &Path,
+    head: &str,
+    evidence: &mut [crate::evidence::Evidence],
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<()> {
     use crate::evidence::{EvidenceKind, EvidenceState};
     for ev in evidence.iter_mut() {
         if ev.kind != EvidenceKind::FileHash {
@@ -290,7 +359,7 @@ pub fn verify_file_hash_evidence(
         let (Some(path), Some(expected)) = (&ev.path, &ev.artifact_hash) else {
             continue;
         };
-        if let Some(actual) = blob_sha(repo, head, path)? {
+        if let Some(actual) = blob_sha_limited(repo, head, path, limit, timeout)? {
             if !actual.eq_ignore_ascii_case(expected) && !actual.starts_with(expected) {
                 ev.state = Some(EvidenceState::Invalid);
             } else if ev.observed {

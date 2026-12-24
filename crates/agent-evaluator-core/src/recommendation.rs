@@ -4,7 +4,8 @@
 
 use crate::context::EvalContext;
 use crate::evaluation::{
-    ConstraintResult, Recommendation, RecommendationKind, TerminationResult, TerminationStatus,
+    ConstraintResult, PenaltyFinding, Recommendation, RecommendationKind, TerminationResult,
+    TerminationStatus,
 };
 use crate::tasks::TaskState;
 
@@ -12,6 +13,7 @@ pub fn recommend(
     ctx: &EvalContext<'_>,
     termination: &TerminationResult,
     constraints: &[ConstraintResult],
+    penalties: &[PenaltyFinding],
 ) -> Vec<Recommendation> {
     let mut recs: Vec<Recommendation> = Vec::new();
 
@@ -100,6 +102,34 @@ pub fn recommend(
             success_probability: None,
             critical_depth: None,
             blocked: true,
+        });
+    }
+
+    let loop_findings: Vec<&PenaltyFinding> = penalties
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.kind,
+                crate::policy::PenaltyKind::ValidationLoop
+                    | crate::policy::PenaltyKind::InvestigationLoop
+            )
+        })
+        .collect();
+    if !loop_findings.is_empty() {
+        recs.push(Recommendation {
+            kind: RecommendationKind::ChangeApproach,
+            rank: 0,
+            task_id: None,
+            reasons: loop_findings
+                .iter()
+                .take(5)
+                .map(|p| format!("{:?}: {}", p.kind, p.rationale))
+                .collect(),
+            expected_reward: None,
+            estimated_cost: None,
+            success_probability: None,
+            critical_depth: None,
+            blocked: false,
         });
     }
 

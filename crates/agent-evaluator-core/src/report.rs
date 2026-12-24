@@ -167,6 +167,7 @@ pub fn next(e: &Evaluation) -> String {
             RecommendationKind::OwnerDecision => "owner_decision",
             RecommendationKind::ResolveConstraint => "resolve_constraint",
             RecommendationKind::ProvideEvidence => "provide_evidence",
+            RecommendationKind::ChangeApproach => "change_approach",
         };
         s.push_str(&format!(
             "{}. [{}] {}{}\n",
