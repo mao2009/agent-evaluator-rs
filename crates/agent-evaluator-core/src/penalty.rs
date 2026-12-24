@@ -407,11 +407,7 @@ fn investigation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyF
             let known = entry.2;
             let mut f = finding(
                 rule,
-                if known {
-                    FindingSeverity::Confirmed
-                } else {
-                    FindingSeverity::Suspected
-                },
+                FindingSeverity::Suspected,
                 event.task_id.clone(),
                 entry.1.clone(),
                 format!(
@@ -420,6 +416,9 @@ fn investigation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyF
                     if known { "HEAD pinned" } else { "HEAD not recorded" },
                     label
                 ),
+            );
+            f.exceptions.push(
+                "repeated investigation may be legitimate when new information or external conditions changed; confirm intent/effect before treating as avoidance".into(),
             );
             if !known {
                 f.exceptions.push(
