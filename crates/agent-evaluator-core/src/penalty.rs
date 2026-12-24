@@ -123,6 +123,7 @@ fn detect(
         PenaltyKind::ScopeDrift => scope_drift(ctx, rule),
         PenaltyKind::OverEngineering => over_engineering(ctx, rule),
         PenaltyKind::ValidationLoop => validation_loop(ctx, rule),
+        PenaltyKind::InvestigationLoop => investigation_loop(ctx, rule),
         PenaltyKind::DocumentationEscape => documentation_escape(ctx, rule),
         PenaltyKind::PrematureExit => premature_exit(ctx, termination, rule),
         PenaltyKind::FalseProgress => false_progress(ctx, duplicate_claims, rule),
@@ -330,6 +331,101 @@ fn validation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyFind
             if !known {
                 f.exceptions
                     .push("no commit_sha on the repeated events; repetition is not proven to be at one HEAD".into());
+            }
+            out.push(f);
+        }
+    }
+    out
+}
+
+fn is_broad_search_command(cmd: &str) -> bool {
+    let lower = cmd.to_lowercase();
+    // Root/home-wide scans that are very likely unbounded in this environment.
+    let has_root = lower.contains(" / ")
+        || lower.ends_with(" /")
+        || lower.contains(" / 2>")
+        || lower.contains(" /2>")
+        || lower.contains(" / |")
+        || lower.contains("grep -rl ") && lower.contains(" /");
+    let broad_tool = lower.contains("find /")
+        || lower.contains("grep -r")
+        || lower.contains("rg ")
+        || lower.contains("ls -r /");
+    // Treat as broad when it targets filesystem root and uses recursive search.
+    has_root && broad_tool
+}
+
+fn investigation_loop(ctx: &EvalContext<'_>, rule: &PenaltyRule) -> Vec<PenaltyFinding> {
+    let threshold = rule.max_repeats.unwrap_or(3) as usize;
+    let mut counters: BTreeMap<String, (usize, Vec<String>, bool)> = BTreeMap::new();
+    let mut out = Vec::new();
+    let mut emitted: BTreeSet<String> = BTreeSet::new();
+    for event in ctx.events {
+        if event.event_type.is_change() {
+            counters.clear();
+            continue;
+        }
+        let command = event
+            .metadata_str("command")
+            .map(str::to_string)
+            .or_else(|| event.action.clone());
+        let Some(label) = command else {
+            continue;
+        };
+        let head = event.commit_sha.clone().unwrap_or_else(|| "unknown".into());
+        let key = format!("{head}|{label}|{:?}", event.result);
+
+        // Flag obviously broad/unbounded search commands on first sight (CASE-02 signal).
+        // This applies even to validation-typed events because the command itself is the signal.
+        if is_broad_search_command(&label) && emitted.insert(format!("broad:{key}")) {
+            let mut f = finding(
+                rule,
+                FindingSeverity::Suspected,
+                event.task_id.clone(),
+                vec![event.event_id.clone()],
+                format!(
+                    "investigation command uses an unbounded/broad filesystem search scope: {label}"
+                ),
+            );
+            f.exceptions.push(
+                "a broad search may be legitimate when narrowly justified; confirm scope and timeout"
+                    .into(),
+            );
+            out.push(f);
+        }
+
+        // Repetition counting: validation_loop owns repetition for validation events.
+        if event.event_type.is_validation() {
+            continue;
+        }
+        let entry = counters
+            .entry(key.clone())
+            .or_insert((0, Vec::new(), head != "unknown"));
+        entry.0 += 1;
+        entry.1.push(event.event_id.clone());
+        if entry.0 > threshold && emitted.insert(key.clone()) {
+            let known = entry.2;
+            let mut f = finding(
+                rule,
+                if known {
+                    FindingSeverity::Confirmed
+                } else {
+                    FindingSeverity::Suspected
+                },
+                event.task_id.clone(),
+                entry.1.clone(),
+                format!(
+                    "investigation/command repeated {} times at the same HEAD without any intervening change ({}: {})",
+                    entry.0,
+                    if known { "HEAD pinned" } else { "HEAD not recorded" },
+                    label
+                ),
+            );
+            if !known {
+                f.exceptions.push(
+                    "no commit_sha on repeated events; repetition is not proven to be at one HEAD"
+                        .into(),
+                );
             }
             out.push(f);
         }

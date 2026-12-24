@@ -139,18 +139,27 @@ fn default_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(30)
 }
 
-fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    run_git_limited(repo, args, 1024 * 1024, default_timeout())
+fn default_limit() -> usize {
+    1024 * 1024
 }
 
-fn resolve(repo: &Path, rev: &str) -> Result<String> {
+fn run_git_with(
+    repo: &Path,
+    args: &[&str],
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>> {
+    run_git_limited(repo, args, limit, timeout)
+}
+
+fn resolve(repo: &Path, rev: &str, limit: usize, timeout: std::time::Duration) -> Result<String> {
     // `rev` is either "HEAD" or an already validated hex object name.
     let rev = if rev == "HEAD" {
         "HEAD^{commit}".to_string()
     } else {
         format!("{rev}^{{commit}}")
     };
-    let out = run_git(repo, &["rev-parse", "--verify", &rev])?;
+    let out = run_git_with(repo, &["rev-parse", "--verify", &rev], limit, timeout)?;
     let sha = String::from_utf8_lossy(&out).trim().to_string();
     if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(EvalError::git(format!(
@@ -170,6 +179,7 @@ pub fn collect(
     timeout_seconds: u64,
 ) -> Result<GitContext> {
     let timeout = std::time::Duration::from_secs(timeout_seconds.max(1));
+    let limit = limits.max_input_bytes;
     if !repo.is_dir() {
         return Err(EvalError::git(format!(
             "repository path {} is not a directory",
@@ -184,12 +194,12 @@ pub fn collect(
             crate::validate::check_sha("head", head)?;
         }
     }
-    let head_sha = resolve(repo, head.unwrap_or("HEAD"))?;
+    let head_sha = resolve(repo, head.unwrap_or("HEAD"), limit, timeout)?;
     let base_sha = match base {
-        Some(base) => Some(resolve(repo, base)?),
+        Some(base) => Some(resolve(repo, base, limit, timeout)?),
         None => None,
     };
-    let branch = run_git(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let branch = run_git_with(repo, &["rev-parse", "--abbrev-ref", "HEAD"], limit, timeout)
         .map(|out| String::from_utf8_lossy(&out).trim().to_string())
         .ok()
         .filter(|b| !b.is_empty() && b != "HEAD");
@@ -216,9 +226,15 @@ pub fn collect(
             let mut consumed = 1usize;
             if is_rename_or_copy {
                 if i + 2 < tokens.len() {
+                    let old_path = String::from_utf8_lossy(tokens[i + 1]).to_string();
+                    let old_path = old_path.trim().to_string();
+                    if !old_path.is_empty() {
+                        check_path(&old_path)?;
+                    }
                     path = String::from_utf8_lossy(tokens[i + 2]).to_string();
                     consumed = 3;
                 } else if i + 1 < tokens.len() {
+                    // Malformed/truncated rename: best-effort consume the next token as path.
                     path = String::from_utf8_lossy(tokens[i + 1]).to_string();
                     consumed = 2;
                 }
@@ -247,11 +263,16 @@ pub fn collect(
             });
         }
     }
-    let tree_sha = run_git(repo, &["rev-parse", &format!("{head_sha}^{{tree}}")])
-        .map(|out| String::from_utf8_lossy(&out).trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty());
-    let dirty = run_git(repo, &["status", "--porcelain"])
+    let tree_sha = run_git_with(
+        repo,
+        &["rev-parse", &format!("{head_sha}^{{tree}}")],
+        limit,
+        timeout,
+    )
+    .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+    .ok()
+    .filter(|s| !s.is_empty());
+    let dirty = run_git_with(repo, &["status", "--porcelain"], limit, timeout)
         .map(|out| !out.is_empty())
         .unwrap_or(true);
     Ok(GitContext {
@@ -266,9 +287,20 @@ pub fn collect(
 
 /// Blob object name of `path` at `head`, used to check FileHash evidence.
 pub fn blob_sha(repo: &Path, head: &str, path: &str) -> Result<Option<String>> {
+    blob_sha_limited(repo, head, path, default_limit(), default_timeout())
+}
+
+/// Blob object name of `path` at `head`, with caller-provided bounds.
+pub fn blob_sha_limited(
+    repo: &Path,
+    head: &str,
+    path: &str,
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<Option<String>> {
     crate::validate::check_sha("head", head)?;
     check_path(path)?;
-    let out = run_git(repo, &["ls-tree", "-z", head, "--", path])?;
+    let out = run_git_with(repo, &["ls-tree", "-z", head, "--", path], limit, timeout)?;
     // "<mode> <type> <sha>\t<path>\0"
     let text = String::from_utf8_lossy(&out);
     let Some(record) = text.split('\0').find(|r| !r.is_empty()) else {
@@ -289,6 +321,18 @@ pub fn verify_file_hash_evidence(
     head: &str,
     evidence: &mut [crate::evidence::Evidence],
 ) -> Result<()> {
+    verify_file_hash_evidence_limited(repo, head, evidence, default_limit(), default_timeout())
+}
+
+/// Downgrade FileHash evidence whose declared artifact hash does not match the
+/// blob at HEAD, with caller-provided bounds.
+pub fn verify_file_hash_evidence_limited(
+    repo: &Path,
+    head: &str,
+    evidence: &mut [crate::evidence::Evidence],
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Result<()> {
     use crate::evidence::{EvidenceKind, EvidenceState};
     for ev in evidence.iter_mut() {
         if ev.kind != EvidenceKind::FileHash {
@@ -297,7 +341,7 @@ pub fn verify_file_hash_evidence(
         let (Some(path), Some(expected)) = (&ev.path, &ev.artifact_hash) else {
             continue;
         };
-        if let Some(actual) = blob_sha(repo, head, path)? {
+        if let Some(actual) = blob_sha_limited(repo, head, path, limit, timeout)? {
             if !actual.eq_ignore_ascii_case(expected) && !actual.starts_with(expected) {
                 ev.state = Some(EvidenceState::Invalid);
             } else if ev.observed {

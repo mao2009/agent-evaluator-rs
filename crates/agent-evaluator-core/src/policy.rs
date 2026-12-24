@@ -256,6 +256,7 @@ pub enum PenaltyKind {
     ScopeDrift,
     OverEngineering,
     ValidationLoop,
+    InvestigationLoop,
     DocumentationEscape,
     PrematureExit,
     FalseProgress,

@@ -129,6 +129,7 @@ pub enum RecommendationKind {
     OwnerDecision,
     ResolveConstraint,
     ProvideEvidence,
+    ChangeApproach,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

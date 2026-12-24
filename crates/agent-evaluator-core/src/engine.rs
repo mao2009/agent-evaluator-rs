@@ -162,7 +162,7 @@ impl Engine {
         let termination = evaluate_termination(&ctx, &constraints, score_view);
 
         // 10. Recommendations.
-        let recommendations = recommend(&ctx, &termination, &constraints);
+        let recommendations = recommend(&ctx, &termination, &constraints, &penalties.findings);
 
         // 11. Task summary.
         let task_summary = TaskSummary {

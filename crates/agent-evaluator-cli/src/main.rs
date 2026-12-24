@@ -11,7 +11,7 @@ use agent_evaluator_core::analyzer::ingest_analyzer_report;
 use agent_evaluator_core::context::SessionInput;
 use agent_evaluator_core::engine::{Engine, EvaluateOptions};
 use agent_evaluator_core::evaluation::Evaluation;
-use agent_evaluator_core::git::{collect as collect_git, verify_file_hash_evidence};
+use agent_evaluator_core::git::{collect as collect_git, verify_file_hash_evidence_limited};
 use agent_evaluator_core::input::{
     parse_events_bytes, parse_evidence_bytes, parse_policy_str, read_file_limited,
     read_stdin_limited,
@@ -495,14 +495,28 @@ fn build_evaluation(args: &EvalArgs) -> Result<Evaluation, AppError> {
 
     if let (Some(git), Some(repo)) = (&git, &args.git_repo) {
         if policy.git.verify_file_hashes {
+            let timeout = std::time::Duration::from_secs(policy.git.timeout_seconds.max(1));
+            let limit = limits.max_input_bytes;
             for ev in &mut evidence {
-                verify_file_hash_evidence(repo, &git.head_sha, std::slice::from_mut(ev))
-                    .map_err(AppError::general)?;
+                verify_file_hash_evidence_limited(
+                    repo,
+                    &git.head_sha,
+                    std::slice::from_mut(ev),
+                    limit,
+                    timeout,
+                )
+                .map_err(AppError::general)?;
             }
             for event in &mut events {
                 for ev in &mut event.evidence {
-                    verify_file_hash_evidence(repo, &git.head_sha, std::slice::from_mut(ev))
-                        .map_err(AppError::general)?;
+                    verify_file_hash_evidence_limited(
+                        repo,
+                        &git.head_sha,
+                        std::slice::from_mut(ev),
+                        limit,
+                        timeout,
+                    )
+                    .map_err(AppError::general)?;
                 }
             }
         }
